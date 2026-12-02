@@ -30790,6 +30790,14 @@ define('gina/popin', [ 'require', 'lib/domain', 'lib/loading-state', 'lib/merge'
                     if ( $aTags[b].classList.contains('gina-popin-close') ) {
                         continue
                     }
+                    // #B1179 (c): an `<a>` carrying `data-gina-dialog` or `data-gina-dialog-src` is a popin
+                    // trigger, not a link: the delegated `document` listener (bindDelegatedOpen) opens it, as it
+                    // opens a `<button>` trigger. Bound here as a link, its click was cancelled before reaching
+                    // that listener, and its URL loaded into this popin instead of opening its dialog. A legacy
+                    // `data-gina-popin-*` anchor keeps the link rules (that listener does not own it).
+                    if ( $aTags[b].getAttribute('data-gina-dialog') != null || $aTags[b].getAttribute('data-gina-dialog-src') != null ) {
+                        continue
+                    }
 
                     if (
                         typeof($aTags[b]) != 'undefined'

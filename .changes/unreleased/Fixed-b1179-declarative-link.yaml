@@ -1,0 +1,3 @@
+kind: Fixed
+body: 'An `<a>` carrying `data-gina-dialog` or `data-gina-dialog-src` inside popin content now opens its dialog, as a `<button>` trigger does; before, it was bound as a popin link and its URL loaded into the current popin. A plain link, or one carrying only `data-gina-dialog-preload`, still loads into the popin. `gina.min.js` changes: run `gina bundle:build` after the upgrade (#B1179).'
+time: 2026-11-28T17:40:02+01:00
