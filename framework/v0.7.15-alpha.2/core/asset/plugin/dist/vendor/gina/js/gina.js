@@ -30767,7 +30767,14 @@ define('gina/popin', [ 'require', 'lib/domain', 'lib/loading-state', 'lib/merge'
                 });
             }
             // detecting form in popin
-            if ( /<form/i.test($el.innerHTML) && typeof($validatorInstance) != 'undefined' && $validatorInstance ) {
+            // #B1179 (a): the forms belong to the validator THIS popin was registered with, which is not
+            // necessarily this closure's: a popin registered by its own `new Popin({ name, validator })` and
+            // opened by a `data-gina-dialog` trigger is bound here by the instance owning the document listener
+            // (the boot instance, built without a validator), so its forms were never bound and their submit
+            // posted the whole page. Resolved as popinUnbind's teardown resolves it (#B756).
+            var $bindValidator = ( $popin.options && $popin.options['validator'] ) || $validatorInstance;
+            // was: if ( /<form/i.test($el.innerHTML) && typeof($validatorInstance) != 'undefined' && $validatorInstance ) {
+            if ( /<form/i.test($el.innerHTML) && typeof($bindValidator) != 'undefined' && $bindValidator ) {
                 $popin.hasForm = true;
             }
 
@@ -30998,8 +31005,10 @@ define('gina/popin', [ 'require', 'lib/domain', 'lib/loading-state', 'lib/merge'
                         $popin['$forms'].push(_id);
 
                     $forms[i].close = popinClose;
-                    $validatorInstance.isPopinContext = true;
-                    $validatorInstance.validateFormById($forms[i].getAttribute('id')); //$forms[i]['id']
+                    // was: $validatorInstance.isPopinContext = true;
+                    // was: $validatorInstance.validateFormById($forms[i].getAttribute('id')); //$forms[i]['id']
+                    $bindValidator.isPopinContext = true;
+                    $bindValidator.validateFormById($forms[i].getAttribute('id')); //$forms[i]['id']
 
                     removeListener(gina, $popin.target, eventType);
                 }

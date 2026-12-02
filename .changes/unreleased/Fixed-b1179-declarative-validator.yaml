@@ -1,0 +1,3 @@
+kind: Fixed
+body: 'A popin registered with a validator (`new Popin({ name, validator })`) and opened by a `data-gina-dialog` trigger now binds its forms: they validate and submit by XHR, as with a `data-gina-popin-name` trigger. Before, its forms were left unbound and their submit posted the whole page. `gina.min.js` changes: run `gina bundle:build` after the upgrade (#B1179).'
+time: 2026-11-28T17:40:02+01:00
