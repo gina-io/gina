@@ -231,7 +231,7 @@ describe('03 - #B974/#B975: gina.js and the served gina.min.js carry the fix (re
     });
 
     it('gina.min.js — the close sync clears the flag before it closes', function () {
-        assert.match(getDistMinSrc(), /addEventListener\('close',function\(\)\{if\((\w+)\.isOpen\|\|\1\.isLoading\)\1\.isRedirecting=!1,\w+\(\1\.name\)/);
+        assert.match(getDistMinSrc(), /addEventListener\('close',function\(\)\{[^}]*?(\w+)\.isRedirecting=!1,\w+\(\1\.name\)/);
     });
 
     it('gina.min.js — the Escape shim clears the flag before it closes', function () {

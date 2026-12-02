@@ -2516,6 +2516,10 @@ define('gina/popin', [ 'require', 'lib/domain', 'lib/loading-state', 'lib/merge'
          * popinClose(), so a redirect still in progress (a link inside the popin) cannot
          * leave the popin flagged open behind a closed dialog.
          *
+         * #B1181 — `close()` queues the event as a task, so a re-open of the same popin in the same task (its
+         * loading shell, or content that already landed) runs before it. The listener returns when the dialog is
+         * open again: a close the page has superseded cannot cancel or close the re-open.
+         *
          * @param {object} $popin - the registered popin
          * @param {HTMLElement} $el - its dialog element
          *
@@ -2527,7 +2531,12 @@ define('gina/popin', [ 'require', 'lib/domain', 'lib/loading-state', 'lib/merge'
         function bindNativeCloseSync($popin, $el) {
             if ( self.options.useDialogMode && $el && !$el._ginaCloseSyncBound ) {
                 $el._ginaCloseSyncBound = true;
+                // #B1181 — a dialog open again at dispatch was re-opened after the close that queued this
+                // event: there is nothing to sync, and running popinClose would cancel or close the re-open
                 $el.addEventListener('close', function () {
+                    if ( $el.hasAttribute('open') ) {
+                        return;
+                    }
                     if ( $popin.isOpen || $popin.isLoading ) {
                         // #B974 — a user's close wins over a redirect in progress
                         $popin.isRedirecting = false;
