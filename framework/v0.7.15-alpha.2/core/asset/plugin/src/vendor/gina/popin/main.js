@@ -1373,10 +1373,21 @@ define('gina/popin', [ 'require', 'lib/domain', 'lib/loading-state', 'lib/merge'
                 // (legacy bindOpen registers an equivalent listener at its own load site).
                 // Without this the click-time XHR resolved into the void and nothing
                 // opened. handleLoadedBody applies the body (partial-aware), binds + opens.
-                // Guarded so repeated opens of the same popin register the listener once.
-                var loadedEvt = 'loaded.' + existing.id;
-                if ( typeof(gina.events[loadedEvt]) == 'undefined' ) {
-                    addListener(gina, existing.target, loadedEvt, function (loadedEvent) {
+                // #B1179 (b): one listener per popin, attached once on the popin's own element (popinLoad fires
+                // `loaded.<id>` there) with the native addEventListener and kept on the popin. It was registered
+                // only while the shared `gina.events['loaded.<id>']` name was free: a consumer's
+                // `$popin.on('loaded', …)` writes that name, so registered first it left the open showing nothing;
+                // and each close deleted the name without detaching the listener (removeListener with no callback
+                // detaches nothing), so each reopen added one more and the body was applied once per open so far.
+                // It applies only the load this function started (the load sequence recorded after popinLoad
+                // below), so a later load of the closed popin by another path (a legacy trigger, `load().open()`,
+                // a validator redirect) is left to that path's own listener.
+                // was: var loadedEvt = 'loaded.' + existing.id;
+                // was: if ( typeof(gina.events[loadedEvt]) == 'undefined' ) {
+                // was:     addListener(gina, existing.target, loadedEvt, function (loadedEvent) {
+                if ( !existing._declarativeLoaded ) {
+                    var $loadedEl = ensurePopinDialog(existing);
+                    var onDeclarativeLoaded = function (loadedEvent) {
                         loadedEvent.preventDefault();
                         // #B579 — popinLoadContent's redirect emit fires this same event with the
                         // POPIN OBJECT as detail (the legacy listener only binds + opens on it): a
@@ -1385,13 +1396,22 @@ define('gina/popin', [ 'require', 'lib/domain', 'lib/loading-state', 'lib/merge'
                         if ( typeof(loadedEvent.detail) != 'string' ) {
                             return;
                         }
+                        if ( existing._loadSeq !== existing._declarativeLoadSeq ) {
+                            return;
+                        }
                         handleLoadedBody(loadedEvent.detail, existing, ensurePopinDialog(existing));
-                    });
+                    };
+                    $loadedEl.addEventListener('loaded.' + existing.id, onDeclarativeLoaded, false);
+                    existing._declarativeLoaded = { el: $loadedEl, fn: onDeclarativeLoaded };
                 }
 
                 // Consume a warmed OR in-flight preload; else fall through to a click-time XHR.
                 var loadOptions = merge({ isSynchrone: false, withCredentials: false }, existing.options);
-                var onMiss = function () { popinLoad(name, descriptor.src, loadOptions); };
+                var onMiss = function () {
+                    popinLoad(name, descriptor.src, loadOptions);
+                    // #B1179 (b): the load the listener above applies (popinLoad numbers it synchronously)
+                    existing._declarativeLoadSeq = existing._loadSeq;
+                };
                 // #B139 companion — `preload="false"` is the always-refetch spelling:
                 // such a trigger must NEVER serve cached content (not even a same-URL
                 // sibling trigger's warm), so skip the consume entirely — its GET
@@ -3754,6 +3774,11 @@ define('gina/popin', [ 'require', 'lib/domain', 'lib/loading-state', 'lib/merge'
 
             // Remove remaining listeners
             removeListener(gina, $popin.target, 'loaded.' + id);
+            // #B1179 (b): the declarative open's own `loaded` listener, attached natively on the element
+            if ( $popin._declarativeLoaded ) {
+                $popin._declarativeLoaded.el.removeEventListener('loaded.' + id, $popin._declarativeLoaded.fn, false);
+                $popin._declarativeLoaded = null;
+            }
             removeListener(gina, $popin.target, 'ready.' + id);
             removeListener(gina, $popin.target, 'open.' + id);
             removeListener(gina, $popin.target, 'close.' + id);

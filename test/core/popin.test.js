@@ -1432,12 +1432,18 @@ describe('25 - PR #35 fix: AJAX (data-gina-dialog-src) path opens', function () 
         var src = getPopinSrc();
         var fn = src.substring(src.indexOf('function openFromTrigger('), src.indexOf('function bindDelegatedOpen('));
         assert.ok(fn.length > 0, 'openFromTrigger function not found');
-        assert.ok(/addListener\(\s*gina\s*,\s*existing\.target\s*,\s*loadedEvt\s*,/.test(fn),
-            'openFromTrigger must register a loaded.<id> listener (without it the click-time XHR opens nothing)');
-        assert.ok(/handleLoadedBody\(\s*loadedEvent\.detail\s*,\s*existing\s*,/.test(fn),
+        // #B1179 (b), approved re-point (ruling 186): the listener is attached natively on the popin's element
+        // and guarded on the popin itself; comment-stripped, so the `// was:` lines quoting the old registration
+        // cannot satisfy a pin.
+        var code = require('../strip-comments').all(fn);
+        assert.ok(/\$loadedEl\.addEventListener\(\s*'loaded\.'\s*\+\s*existing\.id\s*,\s*onDeclarativeLoaded\s*,/.test(code),
+            'openFromTrigger must register a loaded.<id> listener on the popin element (without it the click-time XHR opens nothing)');
+        assert.ok(/handleLoadedBody\(\s*loadedEvent\.detail\s*,\s*existing\s*,/.test(code),
             'the loaded listener must hand the response body to handleLoadedBody');
-        assert.ok(/typeof\(gina\.events\[\s*loadedEvt\s*\]\)\s*==\s*'undefined'/.test(fn),
-            'listener registration must be guarded (register once per popin)');
+        assert.ok(/if\s*\(\s*!existing\._declarativeLoaded\s*\)/.test(code),
+            'listener registration must be guarded (register once per popin, on the popin itself)');
+        assert.equal(/gina\.events\[\s*loadedEvt\s*\]/.test(code), false,
+            'the guard must not read the shared gina.events name that a consumer on(\'loaded\') also writes (#B1179)');
     });
 
     it('source: the delegated gate also owns standalone data-gina-dialog-src (#3)', function () {
