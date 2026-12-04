@@ -17348,6 +17348,11 @@ function ValidatorPlugin(rules, data, formId, culture) {
      * sends an empty body, and a staged upload's group comes from the file input its virtual
      * upload form stages for (`data-gina-form-upload-group`, `untagged` when unset).
      *
+     * An answer sent as an attachment (`attachment`, in any letter case, with or without
+     * parameters, #B289) is saved as a file whatever its type, and `success.<id>` receives the
+     * file's summary, `{ status, statusText, responseType, type, size }`: its body is never read
+     * as JSON or HTML (#B1186).
+     *
      * @param {object|FormData} [data] - the payload: a plain object (sent as JSON) or a FormData object (https://developer.mozilla.org/en-US/docs/Web/API/FormData/Using_FormData_Objects); omitted, an empty body is sent
      * @param {object} [ options ] : { isSynchrone: false, withCredentials: true, withRateLimit: true }
      * @returns {void}
@@ -17932,7 +17937,13 @@ function ValidatorPlugin(rules, data, formId, culture) {
 
 
 
-                            if ( /\/json/.test( contentType ) ) {
+                            // #B1186 — an attachment saved as a file above has no text body: on a blob
+                            // request reading `xhr.responseText` throws, and the throw became a false 422
+                            // `error` after the file was saved. Like handleXhr (utils/events.js, its
+                            // `!result` guard), the JSON and HTML branches read the body only when no
+                            // file was saved, so the attachment reaches `success` with its summary.
+                            // was: if ( /\/json/.test( contentType ) ) {
+                            if ( !blob && /\/json/.test( contentType ) ) {
                                 result = JSON.parse(xhr.responseText);
 
                                 if ( typeof(result.status) == 'undefined' ) {
@@ -17945,7 +17956,9 @@ function ValidatorPlugin(rules, data, formId, culture) {
                                 }
                             }
 
-                            if ( /\/html/.test( contentType ) ) {
+                            // #B1186 — see the JSON branch: only an answer not saved as a file
+                            // was: if ( /\/html/.test( contentType ) ) {
+                            if ( !blob && /\/html/.test( contentType ) ) {
 
                                 result = {
                                     contentType : contentType,
