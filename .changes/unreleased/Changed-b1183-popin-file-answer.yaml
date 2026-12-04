@@ -1,0 +1,3 @@
+kind: Changed
+body: 'A popin load now saves as a file, instead of writing it into the popin, every 2xx answer not declared as HTML (`text/html`, XHTML) or JSON (`application/json`), and every answer sent as an attachment: an inline `text/plain` answer, an SVG or XML answer, an HTML body sent with no `Content-Type` or another one, an HTML or JSON answer sent as an attachment, and JSON typed otherwise (`text/json`, `application/vnd.api+json`). Declare `text/html` on a fragment meant for a popin; an empty answer (204, 205, an empty body) is applied as before. In dev mode a `console.warn` names the URL of each answer saved this way (#B1183).'
+time: 2026-12-04T16:28:09+01:00

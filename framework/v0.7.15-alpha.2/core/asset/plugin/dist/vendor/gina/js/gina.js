@@ -29660,6 +29660,10 @@ define('gina/popin', [ 'require', 'lib/domain', 'lib/loading-state', 'lib/merge'
          * + credentials so a preloaded response is interchangeable with a click-time load.
          * Cross-origin URLs are left for the click-time XHR/CORS path.
          *
+         * #B1183 — a file answer (isPopinFileAnswer) is never cached: the warm is aborted at the
+         * headers, so it settles with status 0, its waiters get `null` and an adopting click loads
+         * the URL itself, which saves the file.
+         *
          * @inner
          * @param {string} url - same-origin popin content URL
          * @param {function} [onDone] - completion callback, fired on EVERY exit path
@@ -29685,6 +29689,13 @@ define('gina/popin', [ 'require', 'lib/domain', 'lib/loading-state', 'lib/merge'
             xhrPreload.withCredentials = false;
             xhrPreload.setRequestHeader('X-Requested-With', 'XMLHttpRequest');
             xhrPreload.onreadystatechange = function () {
+                // #B1183 — a file answer is never cached: the warm stops at the headers. abort() settles it at
+                // once (this handler runs again at readyState 4 with status 0): nothing cached, its waiters get
+                // `null`, so an adopting click loads the URL itself, and saves the file
+                if ( xhrPreload.readyState == 2 && isPopinFileAnswer(xhrPreload) ) {
+                    xhrPreload.abort();
+                    return;
+                }
                 if ( xhrPreload.readyState == 4 ) {
                     // #B1108 — settled: its load limit (armed by warmTrigger) is spent. A warm
                     // aborted AT its limit lands here too, as a failure: its waiters get
@@ -31467,6 +31478,136 @@ define('gina/popin', [ 'require', 'lib/domain', 'lib/loading-state', 'lib/merge'
         }
 
         /**
+         * popinDisposition
+         *
+         * #B1183 — the `Content-Disposition` of a popin load's answer, or `null` when the answer has
+         * none or does not expose it: a cross-origin answer exposes it only when its server allows that
+         * header, and asking for a header that is not exposed logs a refusal in the console, so it is
+         * looked up in the exposed list first.
+         *
+         * @inner
+         * @param {XMLHttpRequest} xhr - a popin load or its warm, at readyState 2 or later
+         * @returns {string|null} the header's value, or `null`
+         *
+         * @example
+         * var name = getFilenameFromContentDisposition(popinDisposition(xhr));
+         */
+        function popinDisposition(xhr) {
+            return ( /(^|[\r\n])\s*content-disposition\s*:/i.test(xhr.getAllResponseHeaders() || '') )
+                ? xhr.getResponseHeader('Content-Disposition')
+                : null;
+        }
+
+        /**
+         * isPopinFileAnswer
+         *
+         * #B1183 — read at the headers (readyState 2 or later): whether a popin load's answer is a
+         * file, which the popin saves and never writes. The popin writes only a 2xx answer declared as
+         * HTML (`text/html`, `application/xhtml+xml`); JSON keeps its protocol (`application/json`);
+         * a 204 or a 205 carries no body and is applied as before. Every other 2xx answer is a file: an
+         * attachment whatever its type (isAttachmentDisposition), a text, an SVG or XML document, an
+         * image, an archive, an answer with no type. Such bytes were written with `innerHTML` before,
+         * so markup inside a file ran in the page. A non-2xx answer stays on the failure path.
+         *
+         * @inner
+         * @param {XMLHttpRequest} xhr - a popin load or its warm, at readyState 2 or later
+         * @returns {boolean} true when the answer is a file
+         *
+         * @example
+         * if ( xhr.readyState == 2 && isPopinFileAnswer(xhr) ) xhr.responseType = 'blob';
+         */
+        function isPopinFileAnswer(xhr) {
+            if ( !/^2/.test(xhr.status) || xhr.status == 204 || xhr.status == 205 ) {
+                return false;
+            }
+            if ( isAttachmentDisposition(popinDisposition(xhr)) ) {
+                return true;
+            }
+            var contentType = xhr.getResponseHeader('Content-Type') || '';
+            return !( /application\/json/.test(contentType) || /\/(xhtml\+xml|html)/i.test(contentType) );
+        }
+
+        /**
+         * popinAnswerText
+         *
+         * #B1183 — the text of a settled popin load's answer, or `''` once the load was switched to a
+         * blob at the headers (a file answer): reading `responseText` then throws InvalidStateError,
+         * in the settle branch and in the failure branch alike (a transfer cut mid-way settles with
+         * status 0).
+         *
+         * @inner
+         * @param {XMLHttpRequest} xhr - a settled popin load
+         * @returns {string} the answer's text, or `''` for a blob request
+         *
+         * @example
+         * result = popinAnswerText(xhr);
+         */
+        function popinAnswerText(xhr) {
+            return ( !xhr.responseType || xhr.responseType === 'text' ) ? xhr.responseText : '';
+        }
+
+        /**
+         * savePopinFile
+         *
+         * #B1183 — settles a popin load whose answer is a file (isPopinFileAnswer): the file is saved,
+         * never written into the popin, from the same request (a second request would build a
+         * generated file twice, and would not carry the load's headers). Saved the way `handleXhr`
+         * and the validator save an attachment: a Blob behind a temporary `<a download>` appended to
+         * `document.body`, named from `Content-Disposition` when the answer gives a name (a
+         * cross-origin answer exposes that header only when its server allows it), else from the
+         * URL's last path segment. The popin is left as it was: no `loaded`, no `success`, no
+         * `error`; a loading shell closes first, as after a failed load. In dev mode a console
+         * warning names the URL: a link to a file carries `download` or a `target`.
+         *
+         * @inner
+         * @param {object} $popin - the popin the load was for
+         * @param {XMLHttpRequest} xhr - the settled load, switched to a blob at the headers
+         * @param {string} url - the URL the popin loaded
+         * @returns {void}
+         *
+         * @example
+         * savePopinFile($popin, xhr, url);
+         */
+        function savePopinFile($popin, xhr, url) {
+            if ( $popin.isLoading && !$popin.isOpen ) {
+                closeLoadingShell($popin);
+            }
+            var contentType = xhr.getResponseHeader('Content-Type') || 'application/octet-stream';
+            var blob = ( typeof(Blob) != 'undefined' && xhr.response instanceof Blob )
+                ? xhr.response
+                : new Blob([xhr.response], { type: contentType });
+            var fileName = getFilenameFromContentDisposition(popinDisposition(xhr));
+            if ( !fileName ) {
+                fileName = String(url || '').split('#')[0].split('?')[0].replace(/\/+$/, '').split('/').pop() || '';
+                try {
+                    fileName = decodeURIComponent(fileName);
+                } catch (decodeErr) {
+                    // kept as written
+                }
+            }
+            var objectUrl = window.URL.createObjectURL(blob);
+            var $a = document.createElement('a');
+            $a.style.display = 'none';
+            $a.href = objectUrl;
+            $a.download = fileName;
+            document.body.appendChild($a);
+            $a.click();
+            // released a while after the click: an engine may read the object URL after the click's own task
+            setTimeout(function () {
+                window.URL.revokeObjectURL(objectUrl);
+                if ( $a.parentNode ) {
+                    $a.parentNode.removeChild($a);
+                }
+            }, 40000);
+            var isDev = ( typeof(gina) != 'undefined' && gina && gina.config && gina.config.envIsDev ) ? true : false;
+            if ( isDev && typeof(console) != 'undefined' && typeof(console.warn) == 'function' ) {
+                try {
+                    console.warn('[gina/popin] popin `'+ $popin.name +'`: `'+ url +'` answered with a file: it was saved, not written into the popin. A link to a file carries `download` or a `target`.');
+                } catch (warnErr) {}
+            }
+        }
+
+        /**
          * popinLoad
          *
          * Loads `url` into the popin `name` over a fresh XHR. Each load takes a sequence
@@ -31475,6 +31616,11 @@ define('gina/popin', [ 'require', 'lib/domain', 'lib/loading-state', 'lib/merge'
          * landed, failed or JSON — `$popin.isRedirecting` ends (#B974): a redirect it carried
          * (a link inside the popin, the validator's redirect-in-place) is over, and a close is
          * honoured again.
+         *
+         * #B1183 — only a 2xx answer declared as HTML is written into the popin, and JSON keeps its
+         * protocol. Any other 2xx answer with a body is a file (isPopinFileAnswer): read as a blob
+         * from the headers on, then saved (savePopinFile), never written; the popin is left as it was
+         * and neither `loaded` nor `success` fires.
          *
          * @param {string} name - the popin's name
          * @param {string} url - the content's URL
@@ -31653,6 +31799,9 @@ define('gina/popin', [ 'require', 'lib/domain', 'lib/loading-state', 'lib/merge'
             // #B1108 — set when the load limit (armLoadTimer, after send) aborted this load:
             // the readyState-4 failure branch then reports a timeout, not a bare status 0
             var timedOut = false;
+            // #B1183 — set at the headers when the answer is a file (isPopinFileAnswer): the request then
+            // reads a blob, and the settle saves the file instead of writing it into the popin
+            var fileAnswer = false;
             if (xhr) {
                 // setting up headers
                 xhr.withCredentials = ( typeof(options.withCredentials) != 'undefined' ) ? options.withCredentials : false;
@@ -31685,6 +31834,17 @@ define('gina/popin', [ 'require', 'lib/domain', 'lib/loading-state', 'lib/merge'
 
                 // catching ready state cb
                 xhr.onreadystatechange = function (event) {
+                    // #B1183 — at the headers, an answer the popin would not write is a file
+                    // (isPopinFileAnswer): the request switches to a blob, so its bytes are never read as
+                    // text, and the settle below saves it
+                    if ( xhr.readyState == 2 && isPopinFileAnswer(xhr) ) {
+                        fileAnswer = true;
+                        try {
+                            xhr.responseType = 'blob';
+                        } catch (blobErr) {
+                            // left as text: still saved at the settle, never written
+                        }
+                    }
                     // Data loading ...
                     if ( /^(1|3)$/.test(xhr.readyState) ) {
                         $popin.target.setAttribute('data-gina-popin-loading', true);
@@ -31722,14 +31882,22 @@ define('gina/popin', [ 'require', 'lib/domain', 'lib/loading-state', 'lib/merge'
                         var result = null;
 
                         if ( /^2/.test(xhr.status) ) {
+                            // #B1183 — a file answer with a body is saved, never written: no `loaded`, no `success`
+                            if ( fileAnswer && xhr.response && ( xhr.response.size || xhr.response.length ) ) {
+                                savePopinFile($popin, xhr, url);
+                                return;
+                            }
                             try {
-                                result = xhr.responseText;
+                                // #B1183 — '' for an empty file answer, which is applied as before
+                                // was: result = xhr.responseText;
+                                result = popinAnswerText(xhr);
                                 var contentType   = xhr.getResponseHeader("Content-Type")
                                     , isJsonContent = (/application\/json/.test( contentType )) ? true : false
                                     , isRedirecting = true // by default
                                 ;
                                 if ( isJsonContent ) {
-                                    result = JSON.parse(xhr.responseText);
+                                    // was: result = JSON.parse(xhr.responseText);
+                                    result = JSON.parse(popinAnswerText(xhr));
                                     result.status = xhr.status;
                                     result.contentType = contentType;
                                     isRedirecting = false;
@@ -31878,7 +32046,9 @@ define('gina/popin', [ 'require', 'lib/domain', 'lib/loading-state', 'lib/merge'
                                 };
 
                                 if ( /application\/json/.test( xhr.getResponseHeader("Content-Type") ) ) {
-                                    result.error = JSON.parse(xhr.responseText);
+                                    // #B1183 — never read as text on a blob request (it throws)
+                                    // was: result.error = JSON.parse(xhr.responseText);
+                                    result.error = JSON.parse(popinAnswerText(xhr));
                                     resultIsObject = true
                                 }
 
@@ -31903,11 +32073,15 @@ define('gina/popin', [ 'require', 'lib/domain', 'lib/loading-state', 'lib/merge'
                             } else {
                                 result = {
                                     'status':  xhr.status,
-                                    'error' : xhr.responseText
+                                    // #B1183 — '' on a blob request: a file answer's transfer cut mid-way settles here
+                                    // was: 'error' : xhr.responseText
+                                    'error' : popinAnswerText(xhr)
                                 };
 
                                 if ( /application\/json/.test( xhr.getResponseHeader("Content-Type") ) ) {
-                                    result.error = JSON.parse(xhr.responseText);
+                                    // #B1183 — never read as text on a blob request (it throws)
+                                    // was: result.error = JSON.parse(xhr.responseText);
+                                    result.error = JSON.parse(popinAnswerText(xhr));
                                     resultIsObject = true
                                 }
                             }

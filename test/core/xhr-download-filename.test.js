@@ -188,9 +188,10 @@ describe('03 - dist fidelity', function () {
             'both modules concatenate verbatim, so the identical statement appears twice');
     });
 
-    it('gina.min.js: the helper name survives Closure (top-level global) — def + 2 calls', function () {
+    it('gina.min.js: the helper name survives Closure (top-level global) — def + 3 calls', function () {
         // identifier tokens cannot be split by a line wrap — wrap-immune needle
-        assert.equal(countOf(read(DIST_MIN), 'getFilenameFromContentDisposition'), 3);
+        // #B1183 — the popin's file save (savePopinFile) is the third caller: def + handleXhr + the validator + the popin
+        assert.equal(countOf(read(DIST_MIN), 'getFilenameFromContentDisposition'), 4);
     });
 
     it('gina.min.js: the filename regex literal shipped (0 pre / 1 post)', function () {
