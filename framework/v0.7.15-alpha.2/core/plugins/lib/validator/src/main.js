@@ -3826,7 +3826,11 @@ function ValidatorPlugin(rules, data, formId, culture) {
 
                 // responseType interception
                 if (xhr.readyState == 2) {
-                    isAttachment    = ( /^attachment\;/.test( xhr.getResponseHeader("Content-Disposition") ) ) ? true : false;
+                    // #B289 — the shared test (isAttachmentDisposition, utils/events.js): a bare `attachment`,
+                    // `attachment ;` or another letter case is a file too, and is saved instead of handled as
+                    // the page's answer
+                    // was: isAttachment    = ( /^attachment\;/.test( xhr.getResponseHeader("Content-Disposition") ) ) ? true : false;
+                    isAttachment    = isAttachmentDisposition( xhr.getResponseHeader("Content-Disposition") );
                     // force blob response type
                     if ( !xhr.responseType && isAttachment ) {
                         xhr.responseType = 'blob';

@@ -310,6 +310,33 @@ function getFilenameFromContentDisposition(contentDisposition) {
 }
 
 /**
+ * isAttachmentDisposition
+ *
+ * #B289 — tells whether a response's `Content-Disposition` header asks for an attachment: its
+ * disposition type is `attachment`, in any letter case (RFC 6266 compares it without case), alone or
+ * followed by parameters, with optional white space before the `;`. The one test the XHR loaders
+ * share — `handleXhr` (links), the validator's form submit and the popin load — so they agree on what
+ * a file is. The test it replaces needed a literal `attachment;`: a bare `attachment`, `attachment ;`
+ * or `Attachment;` fell through to the HTML branch and the answer was written into the page.
+ *
+ * @function isAttachmentDisposition
+ * @param {string|null} contentDisposition - raw header value, e.g. from `xhr.getResponseHeader('Content-Disposition')`
+ * @returns {boolean} true when the disposition type is `attachment`
+ *
+ * @example
+ *  isAttachmentDisposition('attachment');                       // -> true
+ * @example
+ *  isAttachmentDisposition('Attachment ; filename="a.csv"');    // -> true
+ * @example
+ *  isAttachmentDisposition('inline; filename="attachment.pdf"'); // -> false
+ * @example
+ *  isAttachmentDisposition(null);                               // -> false
+ */
+function isAttachmentDisposition(contentDisposition) {
+    return /^\s*attachment\s*(;|$)/i.test(contentDisposition || '');
+}
+
+/**
  * handleXhr
  *
  * @param {object} xhr - instance
@@ -428,7 +455,10 @@ function handleXhr(xhr, $el, options, require) {
         // }
 
         if (xhr.readyState == 2) { // responseType interception
-            isAttachment    = ( /^attachment\;/.test( xhr.getResponseHeader('Content-Disposition') ) ) ? true : false;
+            // #B289 — the shared test (isAttachmentDisposition): a bare `attachment`, `attachment ;` or
+            // another letter case is a file too, and is saved instead of written into the page
+            // was: isAttachment    = ( /^attachment\;/.test( xhr.getResponseHeader('Content-Disposition') ) ) ? true : false;
+            isAttachment    = isAttachmentDisposition( xhr.getResponseHeader('Content-Disposition') );
             // force blob response type
             if ( !xhr.responseType && isAttachment ) {
                 xhr.responseType = 'blob';

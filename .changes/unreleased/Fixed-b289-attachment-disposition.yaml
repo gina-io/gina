@@ -1,0 +1,3 @@
+kind: Fixed
+body: 'A link''s answer (`data-gina-link`) or a form''s answer sent as an attachment is now saved whatever the spelling of its `Content-Disposition`: a bare `attachment`, `attachment ;` and any letter case (`Attachment; filename=…`) used to fall through, and the answer was handed over as the page''s content instead of being saved. Both loaders now share one test, `isAttachmentDisposition()`. `gina.min.js` changes: run `gina bundle:build` after the upgrade (#B289).'
+time: 2026-12-04T16:28:09+01:00
