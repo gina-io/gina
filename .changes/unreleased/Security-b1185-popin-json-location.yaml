@@ -1,0 +1,3 @@
+kind: Security
+body: 'A popin no longer follows a JSON answer''s location that is not an http(s) URL: the JSON protocol handed `location` to `document.location` or `window.open`, and loaded `popin.location` or `popin.url` into the popin, with no check, so an answer whose location was a `javascript:` URL ran its script in the page, and a `data:` popin URL had its markup written into the popin. Now `location`, `popin.location` and `popin.url` are followed only when they resolve to `http:` or `https:` (a relative URL included); any other is refused (`error.<id>` with status 422, a dev-mode warning naming it) and nothing is followed. `gina.min.js` changes: run `gina bundle:build` after the upgrade (#B1185).'
+time: 2026-12-05T19:05:27+01:00

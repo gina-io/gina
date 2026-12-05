@@ -31718,6 +31718,84 @@ define('gina/popin', [ 'require', 'lib/domain', 'lib/loading-state', 'lib/merge'
         }
 
         /**
+         * refusedJsonLocation
+         *
+         * #B1185 — the first location of a popin load's JSON answer that may not be followed, or `null`: `location` (when
+         * set), `popin.location` and `popin.url` (when given) must each resolve (resolvePopinUrl) to an `http:` or `https:`
+         * URL, a relative one included. Before, `document.location = result.location` ran a `javascript:` location in the
+         * page, `window.open` opened a `javascript:` or `data:` one, and a `data:` popin URL had its markup written into
+         * the popin.
+         *
+         * @inner
+         * @param {object} result - the parsed JSON answer
+         * @returns {string|null} the refused value, or `null` when every location may be followed
+         *
+         * @example
+         * refusedJsonLocation({ location: '/next' });               // null
+         * refusedJsonLocation({ location: 'javascript:alert(1)' }); // 'javascript:alert(1)'
+         */
+        function refusedJsonLocation(result) {
+            var values = [];
+            if ( typeof(result.location) != 'undefined' ) {
+                values.push(result.location);
+            }
+            if ( result.popin && typeof(result.popin) == 'object' ) {
+                if ( result.popin.location ) {
+                    values.push(result.popin.location);
+                }
+                if ( result.popin.url ) {
+                    values.push(result.popin.url);
+                }
+            }
+            for ( var v = 0; v < values.length; ++v ) {
+                var resolved = resolvePopinUrl(values[v]);
+                if ( !resolved || !/^https?:$/.test(resolved.protocol) ) {
+                    return String(values[v]);
+                }
+            }
+            return null;
+        }
+
+        /**
+         * refuseJsonLocation
+         *
+         * #B1185 — settles a popin load whose JSON answer names a location that may not be followed
+         * (refusedJsonLocation): `error.<id>` fires on the popin's element with `{ status: 422, error }`, a loading
+         * shell closes, as after a failed load, and in dev mode a console warning names the location. Nothing is
+         * followed or loaded.
+         *
+         * @inner
+         * @param {object} $popin - the popin the load was for
+         * @param {HTMLElement} $el - the popin's element
+         * @param {string} url - the URL the popin loaded
+         * @param {string} refused - the location refused
+         * @returns {void}
+         *
+         * @example
+         * refuseJsonLocation($popin, $el, '/report/1', 'javascript:alert(1)');
+         */
+        function refuseJsonLocation($popin, $el, url, refused) {
+            var result = {
+                'status': 422,
+                'error' : 'Refused: the answer\'s location `'+ refused +'` is not an http(s) URL.'
+            };
+            instance.eventData.error = result;
+            if (GINA_ENV_IS_DEV) {
+                updateToolbar(result, true);
+            }
+            triggerEvent(gina, $el, 'error.' + $popin.id, result);
+            if ( $popin.isLoading && !$popin.isOpen ) {
+                closeLoadingShell($popin);
+            }
+            var isDev = ( typeof(gina) != 'undefined' && gina && gina.config && gina.config.envIsDev ) ? true : false;
+            if ( isDev && typeof(console) != 'undefined' && typeof(console.warn) == 'function' ) {
+                try {
+                    console.warn('[gina/popin] popin `'+ $popin.name +'`: `'+ url +'` answered with the location `'+ refused +'`, which is not an http(s) URL: it was refused, nothing was followed.');
+                } catch (warnErr) {}
+            }
+        }
+
+        /**
          * popinLoad
          *
          * Loads `url` into the popin `name` over a fresh XHR. Each load takes a sequence
@@ -31736,6 +31814,11 @@ define('gina/popin', [ 'require', 'lib/domain', 'lib/loading-state', 'lib/merge'
          * origin with the same root domain) is refused before any request: `error.<id>` fires with `{ status: 0, error }`,
          * a loading shell closes, and in dev mode a console warning names the URL (refusePopinLoad). The URL is read
          * resolved, so a protocol-relative one (`//host/x`) is read as the absolute URL the browser would request.
+         *
+         * #B1185 — a JSON answer's `location`, `popin.location` and `popin.url` are followed only when they resolve to
+         * `http:` or `https:` (a relative one included, refusedJsonLocation); any other is refused: `error.<id>` with
+         * a 422, a loading shell closed, a dev-mode warning. #B1187 — a JSON `target` named `blank`, `self`, `parent`
+         * or `top` gains its `_`; one written `_self` stays `_self` (it became `__self`, which opened a window).
          *
          * @param {string} name - the popin's name
          * @param {string} url - the content's URL
@@ -32048,6 +32131,12 @@ define('gina/popin', [ 'require', 'lib/domain', 'lib/loading-state', 'lib/merge'
                                         ||
                                         isJsonContent && typeof(result.reload) != 'undefined'
                                     ) {
+                                        // #B1185 — a location that does not resolve to http: or https: is refused (refuseJsonLocation)
+                                        var refusedLocation = refusedJsonLocation(result);
+                                        if ( refusedLocation !== null ) {
+                                            refuseJsonLocation($popin, $el, url, refusedLocation);
+                                            return;
+                                        }
                                         var isXhrRedirect = false;
                                         if (
                                             typeof(result.isXhrRedirect) != 'undefined'
@@ -32076,7 +32165,11 @@ define('gina/popin', [ 'require', 'lib/domain', 'lib/loading-state', 'lib/merge'
 
                                             var _target = '_self'; // by default
                                             if ( typeof(result.target) != 'undefined' ) {
-                                                if ( /^(blank|self|parent|top)$/ ) {
+                                                // #B1187 — the RegExp was tested against nothing (an object is always
+                                                // truthy), so every target gained a `_`: `_self` became `__self` and
+                                                // opened a window named so instead of loading into the popin
+                                                // was: if ( /^(blank|self|parent|top)$/ )
+                                                if ( /^(blank|self|parent|top)$/.test(result.target) ) {
                                                     result.target = '_'+result.target;
                                                 }
                                                 _target = result.target
