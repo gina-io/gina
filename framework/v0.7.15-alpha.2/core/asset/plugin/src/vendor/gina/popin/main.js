@@ -861,9 +861,103 @@ define('gina/popin', [ 'require', 'lib/domain', 'lib/loading-state', 'lib/merge'
         }
 
         /**
+         * resolvePopinUrl
+         *
+         * #B1184 — the absolute URL a popin load or warm would request: `url` resolved against the document's base URL,
+         * as XMLHttpRequest resolves it, so a relative, a protocol-relative (`//host/x`) and an absolute URL read alike.
+         *
+         * @inner
+         * @param {string} url - a popin content URL as given (an attribute, a link's `href`, a script's argument, a JSON key)
+         * @returns {URL|null} the resolved URL, or `null` when it cannot be parsed
+         *
+         * @example
+         * resolvePopinUrl('//other.example/x').origin; // 'https://other.example' on an https page
+         */
+        function resolvePopinUrl(url) {
+            try {
+                return new URL(String(url), document.baseURI || window.location.href);
+            } catch (urlErr) {
+                return null;
+            }
+        }
+
+        /**
+         * isPopinUrlAllowed
+         *
+         * #B1184 — whether a popin may request `url`, read on the resolved URL (resolvePopinUrl): the page's own origin, or
+         * another http(s) origin of the same site, by the root domain gina's `lib/domain` gives (`getRootDomain`, the rule
+         * popinLoad already used to drop credentials: `app.example.com` and `api.example.com` are one site, ports aside).
+         * Refused: another site, a scheme other than http(s) outside the page's own origin (`data:`, `javascript:`), a URL
+         * that cannot be parsed, and any other origin while the root-domain reader is not ready. Before, a popin requested
+         * any URL, and a site that answered with `Access-Control-Allow-Origin` had its markup written into the popin, where
+         * it ran in the page.
+         *
+         * @inner
+         * @param {string} url - a popin content URL as given
+         * @returns {boolean} true when the popin may request it
+         *
+         * @example
+         * isPopinUrlAllowed('/report/1');                 // true: the page's own origin
+         * isPopinUrlAllowed('https://api.example.com/x'); // true on https://app.example.com: the same site
+         * isPopinUrlAllowed('//cdn.other-example.org/x'); // false: another site
+         */
+        function isPopinUrlAllowed(url) {
+            var resolved = resolvePopinUrl(url);
+            if ( !resolved ) {
+                return false;
+            }
+            if ( resolved.origin !== 'null' && resolved.origin === window.location.origin ) {
+                return true;
+            }
+            if ( !/^https?:$/.test(resolved.protocol) || !domainInstance ) {
+                return false;
+            }
+            return domainInstance.getRootDomain(resolved.hostname).value === domainInstance.getRootDomain(window.location.hostname).value;
+        }
+
+        /**
+         * refusePopinLoad
+         *
+         * #B1184 — settles a popin load refused before any request (isPopinUrlAllowed): `error.<id>` fires on the popin's
+         * element with `{ status: 0, error }`, the shape of a load the browser refused; a loading shell closes, as after a
+         * failed load; in dev mode a console warning names the URL. Nothing else changes: no request is sent, the load
+         * sequence, the content URL, the active popin and the popin's options are left as they were.
+         *
+         * @inner
+         * @param {object} $popin - the popin the load was for
+         * @param {string} url - the URL refused
+         * @returns {void}
+         *
+         * @example
+         * if ( !isPopinUrlAllowed(url) ) { refusePopinLoad($popin, url); }
+         */
+        function refusePopinLoad($popin, url) {
+            var result = {
+                'status': 0,
+                'error' : 'Refused: `'+ url +'` is not on this site. A popin loads its own site only; a link to another site is left to the browser.'
+            };
+            instance.eventData.error = result;
+            if (GINA_ENV_IS_DEV) {
+                updateToolbar(result, true);
+            }
+            triggerEvent(gina, ensurePopinDialog($popin), 'error.' + $popin.id, result);
+            if ( $popin.isLoading && !$popin.isOpen ) {
+                closeLoadingShell($popin);
+            }
+            var isDev = ( typeof(gina) != 'undefined' && gina && gina.config && gina.config.envIsDev ) ? true : false;
+            if ( isDev && typeof(console) != 'undefined' && typeof(console.warn) == 'function' ) {
+                try {
+                    console.warn('[gina/popin] popin `'+ $popin.name +'`: `'+ url +'` is not on this site: the load was refused, no request was sent. A link to another site is left to the browser.');
+                } catch (warnErr) {}
+            }
+        }
+
+        /**
          * preloadFetch — small same-origin GET that mirrors popinLoad's `X-Requested-With`
          * + credentials so a preloaded response is interchangeable with a click-time load.
-         * Cross-origin URLs are left for the click-time XHR/CORS path.
+         * #B1184 — another origin is never warmed, a protocol-relative one (`//host/x`) included, which the former
+         * test let through: its click loads it, only when it is on the page's site (popinLoad, isPopinUrlAllowed).
+         * was: Cross-origin URLs are left for the click-time XHR/CORS path.
          *
          * #B1183 — a file answer (isPopinFileAnswer) is never cached: the warm is aborted at the
          * headers, so it settles with status 0, its waiters get `null` and an adopting click loads
@@ -881,10 +975,13 @@ define('gina/popin', [ 'require', 'lib/domain', 'lib/loading-state', 'lib/merge'
             var _preloadDone = function () {
                 if ( typeof(onDone) == 'function' ) { onDone(); }
             };
-            if (
-                /^(http|https):/.test(url)
-                && !new RegExp('^' + window.location.protocol + '//' + window.location.host).test(url)
-            ) {
+            // #B1184 — a warm goes to the page's own origin only, read on the resolved URL: the former test read an
+            // `http:` / `https:` prefix, so a protocol-relative URL of another origin was warmed cross-origin, and an
+            // answer sent with `Access-Control-Allow-Origin` was cached, then written at the click
+            // was: if ( /^(http|https):/.test(url)
+            // was:     && !new RegExp('^' + window.location.protocol + '//' + window.location.host).test(url) )
+            var _warmUrl = resolvePopinUrl(url);
+            if ( !_warmUrl || _warmUrl.origin === 'null' || _warmUrl.origin !== window.location.origin ) {
                 delete preloadCache[url];
                 _preloadDone();
                 return;
@@ -2118,6 +2215,19 @@ define('gina/popin', [ 'require', 'lib/domain', 'lib/loading-state', 'lib/merge'
             ;
 
             for (; i < len; ++i) {
+                // #B1184: an http(s) link to another site is not bound, so the browser follows it as any link. Before,
+                // its page was requested by XHR, and a site that answered with `Access-Control-Allow-Origin` had its
+                // markup written into the popin, where it ran in the page. Read on the resolved `href` (isPopinUrlAllowed),
+                // so a protocol-relative one (`//host/x`) counts. A link carrying `disabled` stays bound (#B1008):
+                // register()'s gate ignores its clicks, and popinLoad refuses its load once it is enabled. This skip
+                // comes first: the two skips are independent, and the one below stays next to the code it guards.
+                if (
+                    $link[i].getAttribute('href') && /^https?:$/.test(String($link[i].protocol))
+                    && ( $link[i].getAttribute('disabled') == null || $link[i].getAttribute('disabled') == 'false' )
+                    && !isPopinUrlAllowed($link[i].href)
+                ) {
+                    continue;
+                }
                 // #B1008: a link carrying `disabled` is bound like any other, and register()'s
                 // click gate ignores its clicks for as long as it carries the attribute.
                 // Skipping it here left it to the browser: a click anywhere on it navigated the
@@ -2827,6 +2937,11 @@ define('gina/popin', [ 'require', 'lib/domain', 'lib/loading-state', 'lib/merge'
          * from the headers on, then saved (savePopinFile), never written; the popin is left as it was
          * and neither `loaded` nor `success` fires.
          *
+         * #B1184 — a URL that is not on the page's site (isPopinUrlAllowed: the page's own origin, or another http(s)
+         * origin with the same root domain) is refused before any request: `error.<id>` fires with `{ status: 0, error }`,
+         * a loading shell closes, and in dev mode a console warning names the URL (refusePopinLoad). The URL is read
+         * resolved, so a protocol-relative one (`//host/x`) is read as the absolute URL the browser would request.
+         *
          * @param {string} name - the popin's name
          * @param {string} url - the content's URL
          * @param {object} [options] - XHR options, merged over the plugin's defaults. Copied
@@ -2836,7 +2951,8 @@ define('gina/popin', [ 'require', 'lib/domain', 'lib/loading-state', 'lib/merge'
          *   objects themselves made two popins loaded this way share one options object).
          *   The object passed is left as it was, so one object can serve several loads
          * @returns {object|undefined} `{ open }` — `.open()` opens the popin content-first
-         *   when its body lands; undefined when the transport could not start
+         *   when its body lands; for a refused URL (#B1184) `.open()` does nothing; undefined when the
+         *   transport could not start
          *
          * @example
          * var handle = gina.popin.getPopinByName('details').load('details', '/details/42');
@@ -2862,6 +2978,11 @@ define('gina/popin', [ 'require', 'lib/domain', 'lib/loading-state', 'lib/merge'
             var $popin          = getPopinByName(name);
             var id              = $popin.id;
             var $popinTrigger   = document.getElementById($popin.openTrigger) || null;
+            // #B1184 (see refusePopinLoad)
+            if ( !isPopinUrlAllowed(url) ) {
+                refusePopinLoad($popin, url);
+                return { 'open': function () {} };
+            }
             // #gh76 §8 — this load's sequence: a close during the load bumps it, and the
             // landing result below is dropped instead of re-opening a dismissed dialog
             var seq             = $popin._loadSeq = ( $popin._loadSeq || 0 ) + 1;

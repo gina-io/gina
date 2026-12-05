@@ -15,7 +15,8 @@
  *
  * 01 executes popinLoad with the functions it calls on that path (registerPopin,
  *    getPopinByName, setActivePopinId, showLoadingShell, resolveLoadTimeout, armLoadTimer,
- *    clearLoadTimer) and the xhrOptions / self.options literals, all extracted from the
+ *    clearLoadTimer, and since #B1184 resolvePopinUrl, isPopinUrlAllowed, refusePopinLoad and
+ *    ensurePopinDialog) and the xhrOptions / self.options literals, all extracted from the
  *    source (brace-balanced, each slice checked to compile), with the real lib/merge and
  *    lib/domain; the DOM, the XHR and the timer are stubs that record what the real code
  *    hands them. 02 pins the source; 03 pins the served bundle.
@@ -172,7 +173,11 @@ function scene(location) {
         getElementsByTagName: function () { return []; },
         createElement: function () { throw new Error('the element-creation branch was not expected'); }
     };
-    var window = { XMLHttpRequest: FakeXHR, location: location || { protocol: 'http:', host: 'localhost:3000', hostname: 'localhost' } };
+    // #B1184 — popinLoad resolves its URL against the document's base URL and compares origins (resolvePopinUrl,
+    // isPopinUrlAllowed): the stub location carries its origin and href, the stub document its baseURI
+    var loc = location || { protocol: 'http:', host: 'localhost:3000', hostname: 'localhost', origin: 'http://localhost:3000', href: 'http://localhost:3000/' };
+    document.baseURI = loc.href;
+    var window = { XMLHttpRequest: FakeXHR, location: loc };
     var gina = { popin: { activePopinId: null }, config: { popin: {}, envIsDev: false, hostname: 'http://localhost:3000' } };
     var instance = { id: 'gina-popins-gp-1', $popins: {}, target: makeEl('instance-target'), eventData: {}, activePopinId: null };
     var setTimeoutStub = function (fn, ms) { var id = nextTimer++; timers[id] = ms; return id; };
@@ -188,6 +193,7 @@ function scene(location) {
         'var $validatorInstance = null;',
         extract('setActivePopinId'), extract('getPopinByName'), extract('resolveLoadTimeout'),
         extract('armLoadTimer'), extract('clearLoadTimer'), extract('showLoadingShell'),
+        extract('resolvePopinUrl'), extract('isPopinUrlAllowed'), extract('refusePopinLoad'), extract('ensurePopinDialog'),
         extract('popinLoad'), extract('registerPopin'),
         'return { xhrOptions: xhrOptions, registerPopin: registerPopin, popinLoad: popinLoad };'
     ].join('\n');
@@ -276,12 +282,14 @@ describe('01 - two popins, one instance (extracted source)', function () {
         assert.equal(lb.shell, false);
     });
 
-    it("a cross-origin load without options leaves the defaults' withCredentials alone (the real lib/domain decides the root domain)", function () {
-        var s = scene({ protocol: 'https:', host: 'app.example.com', hostname: 'app.example.com' });
+    it("a load to another root domain is refused before any transport (#B1184), and the defaults keep their withCredentials (the real lib/domain decides the root domain)", function () {
+        var s = scene({ protocol: 'https:', host: 'app.example.com', hostname: 'app.example.com', origin: 'https://app.example.com', href: 'https://app.example.com/' });
         var a = s.register({ name: 'alpha' }), b = s.register({ name: 'beta' });
         var la = s.load(a, ['alpha', 'https://cdn.other-example.org/x']);
-        assert.ok(la.sent, 'the cross-origin load ran to send()');
-        assert.equal(la.withCredentials, false, 'a load to another root domain goes without credentials');
+        assert.equal(la.sent, false, 'no request to another root domain');
+        assert.equal(la.withCredentials, null, 'no transport was created');
+        assert.ok(la.returnsOpen, 'the handle still offers open()');
+        assert.doesNotThrow(function () { a.load('alpha', 'https://cdn.other-example.org/x').open(); }, 'open() on a refused load does nothing');
         assert.equal(s.api.xhrOptions.withCredentials, true, 'the defaults keep withCredentials: true');
         var lb = s.load(b, ['beta', 'https://api.example.com/b', {}]);
         assert.ok(lb.sent, 'the same-root load ran to send()');

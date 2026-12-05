@@ -1,0 +1,3 @@
+kind: Changed
+body: 'A link to another site in popin content (an `<a href>` with no `target`, no `download` and no `#`, to an http(s) origin whose root domain is not the page''s) is now followed by the browser, in the page, as a link outside a popin is; it was loaded into the popin by XHR, which failed unless that site allowed it with CORS headers. Give such a link a `target` to open it in another window (#B1184).'
+time: 2026-12-05T19:05:27+01:00
