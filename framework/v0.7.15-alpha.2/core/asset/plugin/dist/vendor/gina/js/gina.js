@@ -9863,6 +9863,87 @@ function isAttachmentDisposition(contentDisposition) {
 }
 
 /**
+ * popinAnswerUrl
+ *
+ * #B1189 — the URL an XHR answer came from: `xhr.responseURL`, the URL after redirects, when the transport gives one,
+ * else the URL that was requested.
+ *
+ * @param {object} xhr - the settled transport
+ * @param {string} requestUrl - the URL that was requested
+ * @returns {string} the URL the answer came from
+ *
+ * @example
+ * popinAnswerUrl({ responseURL: 'https://other.example/x' }, '/go'); // 'https://other.example/x' (a redirect)
+ * popinAnswerUrl({}, '/report/1');                                      // '/report/1'
+ */
+function popinAnswerUrl(xhr, requestUrl) {
+    var url = null;
+    try {
+        url = xhr.responseURL;
+    } catch (urlErr) {
+        url = null;
+    }
+    return ( typeof(url) == 'string' && url !== '' ) ? url : requestUrl;
+}
+
+/**
+ * isPopinAnswerAllowed
+ *
+ * #B1189 — whether an HTML answer may be written into a popin: the URL it came from (popinAnswerUrl) must pass the
+ * popin's own rule, `gina.popin.isUrlAllowed` (#B1184: the page's own origin, or another http(s) origin of the same
+ * site). Fail-closed: no published rule, no URL, or a rule that throws reads as refused. Read by `handleXhr` for a
+ * link's answer and by the validator for a form's answer; before, an answer from another site that allowed the page
+ * by CORS was written into the popin, where its markup ran in the page.
+ *
+ * @param {object} xhr - the settled transport
+ * @param {string} requestUrl - the URL that was requested
+ * @returns {boolean} true when the answer may be written into the popin
+ *
+ * @example
+ * if ( !isPopinAnswerAllowed(xhr, options.url) ) { result = refusePopinAnswer(xhr, options.url, $popin.name, 'link'); }
+ */
+function isPopinAnswerAllowed(xhr, requestUrl) {
+    var url = popinAnswerUrl(xhr, requestUrl);
+    try {
+        return ( typeof(gina) != 'undefined' && gina && gina.popin && typeof(gina.popin.isUrlAllowed) == 'function'
+            && typeof(url) == 'string' && url !== '' && gina.popin.isUrlAllowed(url) === true ) ? true : false;
+    } catch (ruleErr) {
+        return false;
+    }
+}
+
+/**
+ * refusePopinAnswer
+ *
+ * #B1189 — the result of an answer isPopinAnswerAllowed refused, `{ status: 0, error }` (the shape of a popin load
+ * refused before any request, #B1184); in dev mode a console warning names the popin and the URL. The caller writes
+ * nothing and fires `error.<id>` with it.
+ *
+ * @param {object} xhr - the settled transport
+ * @param {string} requestUrl - the URL that was requested
+ * @param {string} popinName - the popin the answer was meant for
+ * @param {string} what - `link` or `form`, for the warning
+ * @returns {{status: number, error: string}} the error result
+ *
+ * @example
+ * triggerEvent(gina, $target, 'error.' + id, refusePopinAnswer(xhr, options.url, $popin.name, 'form'));
+ */
+function refusePopinAnswer(xhr, requestUrl, popinName, what) {
+    var url = popinAnswerUrl(xhr, requestUrl);
+    var result = {
+        'status': 0,
+        'error' : 'Refused: the answer from `'+ url +'` is not from this site, so it was not written into the popin. A popin shows its own site only.'
+    };
+    var isDev = ( typeof(gina) != 'undefined' && gina && gina.config && gina.config.envIsDev ) ? true : false;
+    if ( isDev && typeof(console) != 'undefined' && typeof(console.warn) == 'function' ) {
+        try {
+            console.warn('[gina/popin] popin `'+ popinName +'`: the '+ what +' answer from `'+ url +'` is not from this site and was not written into it.');
+        } catch (warnErr) {}
+    }
+    return result;
+}
+
+/**
  * handleXhr
  *
  * @param {object} xhr - instance
@@ -10066,6 +10147,19 @@ function handleXhr(xhr, $el, options, require) {
                             }
 
                             if ($popin) {
+
+                                // #B1189 — written into the popin only when the answer comes from the
+                                // page's site (isPopinAnswerAllowed: the URL after redirects, else the
+                                // URL requested); otherwise nothing is written and error.<id> fires
+                                if ( !isPopinAnswerAllowed(xhr, options.url) ) {
+                                    result = refusePopinAnswer(xhr, options.url, $popin.name, 'link');
+                                    if ($link)
+                                        $link.eventData.error = result;
+                                    triggerEvent(gina, $target, 'error.' + id, result);
+                                    if (hLinkIsRequired)
+                                        triggerEvent(gina, $link.target, 'error.' + $link.id + '.hlink', result);
+                                    return;
+                                }
 
                                 // #B575 — ONE tolerant parse: the hidden inputs are a dev-mode
                                 // transport, absent outside dev mode; dereferencing them raised a
@@ -12997,8 +13091,19 @@ define('gina/link', [ 'require', 'lib/domain', 'lib/loading-state', 'lib/merge',
          * (it drops credentials and relies on the target's CORS headers). Non-left-button
          * clicks need no guard: a middle click fires `auxclick`, not `click`.
          *
+         * #B1190 — `options` defaults to the instance's own (those it was built with, `{}` before its init ran), so a
+         * one-argument call, the shape `bindRegion` uses for a swapped region, registers every anchor; anything other
+         * than an object is refused BEFORE any anchor is touched. Before, the one-argument call threw in registerLink
+         * after the first anchor had its id and its preventDefault listener, which left that anchor dead.
+         *
          * @param {object} $target - DOM element
-         * @param {object} [options]
+         * @param {object} [options] - the anchors' options; default: the instance's own
+         *
+         * @throws {Error} when `options` is given and is not an object
+         *
+         * @example
+         * // a swapped region, registered with the instance's own options (#B1190)
+         * gina.link.bindLinks(document.getElementById('region'));
          *
          * @example
          * // bound — same-origin GET over XHR
@@ -13018,6 +13123,13 @@ define('gina/link', [ 'require', 'lib/domain', 'lib/loading-state', 'lib/merge',
             if ( typeof($target) == 'undefined' ) {
                 $target = instance.target;
                 id = instance.id;
+            }
+            // #B1190 — the instance's own options by default, checked before any anchor is touched
+            if ( typeof(options) == 'undefined' || options === null ) {
+                options = instance.options || {};
+            }
+            if ( typeof(options) != 'object' ) {
+                throw new Error('`options` must be an object')
             }
 
             // binding form elements
@@ -18014,6 +18126,19 @@ function ValidatorPlugin(rules, data, formId, culture) {
                                     warnIfOldRuleRouted(sendCtx.popin, $popin, $target, 'answer');
 
                                     if ($popin) {
+
+                                        // #B1189 — written into the popin (out-of-band elements included)
+                                        // only when the answer comes from the page's site, read as for a
+                                        // link (utils/events.js isPopinAnswerAllowed); otherwise nothing
+                                        // is written and error.<id> fires
+                                        if ( !isPopinAnswerAllowed(xhr, options.url) ) {
+                                            result = refusePopinAnswer(xhr, options.url, $popin.name, 'form');
+                                            $form.eventData.error = result;
+                                            triggerEvent(gina, $target, 'error.' + id, result);
+                                            if (hFormIsRequired)
+                                                triggerEvent(gina, $target, 'error.' + id + '.hform', result);
+                                            return;
+                                        }
 
                                         // #B575 — ONE tolerant parse: the hidden inputs are a dev-mode
                                         // transport (spliced only under NODE_ENV_IS_DEV), so outside
@@ -28969,6 +29094,7 @@ define('gina/popin', [ 'require', 'lib/domain', 'lib/loading-state', 'lib/merge'
             activePopinId   : null,
             getActivePopin  : null, // returns the active $popin
             getPopinContaining : null, // the popin whose element contains a given element (#gh76)
+            isUrlAllowed    : null, // whether a popin may show what `url` serves: the page's site only (#B1184, #B1189)
             target          : document, // by default
             isReady         : false,
             initialized     : false
@@ -29687,14 +29813,20 @@ define('gina/popin', [ 'require', 'lib/domain', 'lib/loading-state', 'lib/merge'
          * any URL, and a site that answered with `Access-Control-Allow-Origin` had its markup written into the popin, where
          * it ran in the page.
          *
+         * #B1189 — published as `gina.popin.isUrlAllowed(url)`, the one rule for every answer written into a popin: a
+         * link's answer (utils/events.js `handleXhr`) and a form's answer (the validator) are read on the URL they came
+         * from, after redirects, and one from another site is not written.
+         *
          * @inner
-         * @param {string} url - a popin content URL as given
-         * @returns {boolean} true when the popin may request it
+         * @param {string} url - a popin content URL as given, or the URL an answer came from
+         * @returns {boolean} true when the popin may request it, or show what it served
          *
          * @example
          * isPopinUrlAllowed('/report/1');                 // true: the page's own origin
          * isPopinUrlAllowed('https://api.example.com/x'); // true on https://app.example.com: the same site
          * isPopinUrlAllowed('//cdn.other-example.org/x'); // false: another site
+         * @example
+         * gina.popin.isUrlAllowed(xhr.responseURL);       // the published form (#B1189)
          */
         function isPopinUrlAllowed(url) {
             var resolved = resolvePopinUrl(url);
@@ -33173,6 +33305,7 @@ define('gina/popin', [ 'require', 'lib/domain', 'lib/loading-state', 'lib/merge'
             instance.loadContent    = popinLoadContent;
             instance.getActivePopin = getActivePopin;
             instance.getPopinContaining = getPopinContaining;
+            instance.isUrlAllowed   = isPopinUrlAllowed; // #B1189
             instance.open           = popinOpen;
             instance.close          = popinClose;
             instance.destroy        = popinDestroy;

@@ -4019,6 +4019,19 @@ function ValidatorPlugin(rules, data, formId, culture) {
 
                                     if ($popin) {
 
+                                        // #B1189 — written into the popin (out-of-band elements included)
+                                        // only when the answer comes from the page's site, read as for a
+                                        // link (utils/events.js isPopinAnswerAllowed); otherwise nothing
+                                        // is written and error.<id> fires
+                                        if ( !isPopinAnswerAllowed(xhr, options.url) ) {
+                                            result = refusePopinAnswer(xhr, options.url, $popin.name, 'form');
+                                            $form.eventData.error = result;
+                                            triggerEvent(gina, $target, 'error.' + id, result);
+                                            if (hFormIsRequired)
+                                                triggerEvent(gina, $target, 'error.' + id + '.hform', result);
+                                            return;
+                                        }
+
                                         // #B575 — ONE tolerant parse: the hidden inputs are a dev-mode
                                         // transport (spliced only under NODE_ENV_IS_DEV), so outside
                                         // dev mode they are absent — dereferencing them threw inside

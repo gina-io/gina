@@ -1,0 +1,3 @@
+kind: Fixed
+body: 'The links of a region swapped by a form answer''s out-of-band element or by navigation are registered: `gina.link.bindLinks(root)` with one argument, the call made for such a region, threw « `options` must be an object » after the first `data-gina-link` anchor had its id and its click listener, so no anchor was registered and the first one did nothing when clicked. `options` now defaults to the link instance''s own, and anything other than an object is refused before any anchor is touched. `gina.min.js` changes: run `gina bundle:build` after the upgrade (#B1190).'
+time: 2026-12-06T13:35:01+01:00

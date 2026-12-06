@@ -596,8 +596,19 @@ define('gina/link', [ 'require', 'lib/domain', 'lib/loading-state', 'lib/merge',
          * (it drops credentials and relies on the target's CORS headers). Non-left-button
          * clicks need no guard: a middle click fires `auxclick`, not `click`.
          *
+         * #B1190 — `options` defaults to the instance's own (those it was built with, `{}` before its init ran), so a
+         * one-argument call, the shape `bindRegion` uses for a swapped region, registers every anchor; anything other
+         * than an object is refused BEFORE any anchor is touched. Before, the one-argument call threw in registerLink
+         * after the first anchor had its id and its preventDefault listener, which left that anchor dead.
+         *
          * @param {object} $target - DOM element
-         * @param {object} [options]
+         * @param {object} [options] - the anchors' options; default: the instance's own
+         *
+         * @throws {Error} when `options` is given and is not an object
+         *
+         * @example
+         * // a swapped region, registered with the instance's own options (#B1190)
+         * gina.link.bindLinks(document.getElementById('region'));
          *
          * @example
          * // bound — same-origin GET over XHR
@@ -617,6 +628,13 @@ define('gina/link', [ 'require', 'lib/domain', 'lib/loading-state', 'lib/merge',
             if ( typeof($target) == 'undefined' ) {
                 $target = instance.target;
                 id = instance.id;
+            }
+            // #B1190 — the instance's own options by default, checked before any anchor is touched
+            if ( typeof(options) == 'undefined' || options === null ) {
+                options = instance.options || {};
+            }
+            if ( typeof(options) != 'object' ) {
+                throw new Error('`options` must be an object')
             }
 
             // binding form elements

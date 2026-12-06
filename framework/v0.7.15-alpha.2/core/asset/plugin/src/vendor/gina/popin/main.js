@@ -174,6 +174,7 @@ define('gina/popin', [ 'require', 'lib/domain', 'lib/loading-state', 'lib/merge'
             activePopinId   : null,
             getActivePopin  : null, // returns the active $popin
             getPopinContaining : null, // the popin whose element contains a given element (#gh76)
+            isUrlAllowed    : null, // whether a popin may show what `url` serves: the page's site only (#B1184, #B1189)
             target          : document, // by default
             isReady         : false,
             initialized     : false
@@ -892,14 +893,20 @@ define('gina/popin', [ 'require', 'lib/domain', 'lib/loading-state', 'lib/merge'
          * any URL, and a site that answered with `Access-Control-Allow-Origin` had its markup written into the popin, where
          * it ran in the page.
          *
+         * #B1189 — published as `gina.popin.isUrlAllowed(url)`, the one rule for every answer written into a popin: a
+         * link's answer (utils/events.js `handleXhr`) and a form's answer (the validator) are read on the URL they came
+         * from, after redirects, and one from another site is not written.
+         *
          * @inner
-         * @param {string} url - a popin content URL as given
-         * @returns {boolean} true when the popin may request it
+         * @param {string} url - a popin content URL as given, or the URL an answer came from
+         * @returns {boolean} true when the popin may request it, or show what it served
          *
          * @example
          * isPopinUrlAllowed('/report/1');                 // true: the page's own origin
          * isPopinUrlAllowed('https://api.example.com/x'); // true on https://app.example.com: the same site
          * isPopinUrlAllowed('//cdn.other-example.org/x'); // false: another site
+         * @example
+         * gina.popin.isUrlAllowed(xhr.responseURL);       // the published form (#B1189)
          */
         function isPopinUrlAllowed(url) {
             var resolved = resolvePopinUrl(url);
@@ -4378,6 +4385,7 @@ define('gina/popin', [ 'require', 'lib/domain', 'lib/loading-state', 'lib/merge'
             instance.loadContent    = popinLoadContent;
             instance.getActivePopin = getActivePopin;
             instance.getPopinContaining = getPopinContaining;
+            instance.isUrlAllowed   = isPopinUrlAllowed; // #B1189
             instance.open           = popinOpen;
             instance.close          = popinClose;
             instance.destroy        = popinDestroy;
