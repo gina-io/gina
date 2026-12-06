@@ -30622,9 +30622,10 @@ define('gina/popin', [ 'require', 'lib/domain', 'lib/loading-state', 'lib/merge'
              * register
              *
              * Binds one element of the popin content: a link (`type` 'link'), loaded into this
-             * popin when clicked or opened in its `target` window, or a close button (`type`
-             * 'close'). A link carrying `download`, or whose URL has a scheme other than http(s), is
-             * left to the browser (#B1016, #B1018). An `<a>` the bind loop typed as an action because
+             * popin when clicked, or a close button (`type` 'close'). A link carrying `download` or
+             * a `target`, or whose URL has a scheme other than http(s), is left to the browser
+             * (#B1016, #B1018, #B1188), which saves the file, opens that window honouring the link's
+             * `rel`, or hands the URL to its handler. An `<a>` the bind loop typed as an action because
              * it had no `href` follows the same rules once the page has given it one (#B1015); its
              * load carries no `?inheritedData` (#B1019). A close button whose id is a `popin.click.*`
              * trigger id, an element that is also a legacy trigger, dispatches that trigger instead of
@@ -30695,6 +30696,21 @@ define('gina/popin', [ 'require', 'lib/domain', 'lib/loading-state', 'lib/merge'
                         // left to the browser: its default goes ahead, and the click stops here, as gina's
                         // other clicks in popin content do (bindOpen's document click proxy cancels any click
                         // whose target id starts with `popin.click.`)
+                        event.stopPropagation();
+                        return;
+                    }
+                    // #B1188: a link carrying a `target` (any value but an empty one) is left to the browser
+                    // as well: it opens that window and honours the link's `rel` (`noopener`, `noreferrer`),
+                    // its `referrerpolicy`, the `noopener` that `target="_blank"` implies and the modifier
+                    // keys. Before, its click was cancelled below and its window opened by script with the
+                    // `href` and `target` alone, so the opened page kept `window.opener` and received the
+                    // Referer whatever the `rel`. A link carrying `disabled` still does nothing (#B994).
+                    if (
+                        type == 'link'
+                        && event.currentTarget.getAttribute('target') != null && event.currentTarget.getAttribute('target') != ''
+                        && ( event.currentTarget.getAttribute('disabled') == null || event.currentTarget.getAttribute('disabled') == 'false' )
+                    ) {
+                        // left to the browser, as above
                         event.stopPropagation();
                         return;
                     }
@@ -30770,6 +30786,8 @@ define('gina/popin', [ 'require', 'lib/domain', 'lib/loading-state', 'lib/merge'
                         var linkHref = event.currentTarget.getAttribute('href') || null;
                         // console.debug('This is a link', event.target);
                         var linkTarget = event.currentTarget.getAttribute('target');
+                        // #B1188: the branch below no longer runs for a link: a link carrying a `target` is
+                        // left to the browser at the top of this listener.
                         if ( linkTarget != null && linkTarget != '' ) {
                             var _window = window.open(linkHref, linkTarget);
                             // #B974 — the link opened another window: nothing loads into
@@ -31103,6 +31121,16 @@ define('gina/popin', [ 'require', 'lib/domain', 'lib/loading-state', 'lib/merge'
                         if (
                             ( linkEvent.currentTarget.getAttribute('download') != null
                                 || /^[a-z][a-z0-9+.\-]*:/i.test(linkEvent.currentTarget.getAttribute('href')) && !/^https?:/i.test(linkEvent.currentTarget.getAttribute('href')) )
+                            && ( linkEvent.currentTarget.getAttribute('disabled') == null || linkEvent.currentTarget.getAttribute('disabled') == 'false' )
+                        ) {
+                            return;
+                        }
+                        // #B1188: a link carrying a `target` (any value but an empty one) is left to the browser
+                        // too (register() lets its click through): the browser opens that window, nothing loads
+                        // into the popin, so no redirect starts, and its `href` is not given the inherited data
+                        // of its form below.
+                        if (
+                            linkEvent.currentTarget.getAttribute('target') != null && linkEvent.currentTarget.getAttribute('target') != ''
                             && ( linkEvent.currentTarget.getAttribute('disabled') == null || linkEvent.currentTarget.getAttribute('disabled') == 'false' )
                         ) {
                             return;

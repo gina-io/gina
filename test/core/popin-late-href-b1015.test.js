@@ -13,9 +13,13 @@
  * link's own click listener (in the bind loop) returns for an `<a>` typed as an action (it gets that listener
  * when the content is bound again after the page gave it an `href`, a partial swap) and for a link left to the
  * browser, before it cancels the click or sets `$popin.isRedirecting`.
+ * #B1188 — a link carrying a `target` (any value but an empty one) is left to the browser too: register()'s
+ * listener returns for it right after the #B1016 / #B1018 test, and the link's own listener right after its
+ * `download` / scheme return, so the browser opens that window and honours the link's `rel`.
  *
- *   01 the source: register()'s click listener opens with the #B1016 / #B1018 test, then the #B1015 one, then
- *      the cancel it opened with before; the link's own click listener opens with its two returns
+ *   01 the source: register()'s click listener opens with the #B1016 / #B1018 test, then the #B1188 target test,
+ *      then the #B1015 one, then the cancel it opened with before; the link's own click listener opens with its
+ *      three returns (an action `<a>`, a download or another scheme, a `target`)
  *   02 the built bundles carry the change: gina.js (the same lines) and gina.min.js (their minified form)
  *
  * The browser flows (a late `href` loaded, downloaded or opened in its window, a `download` link, a `mailto:`
@@ -85,9 +89,12 @@ var REG_LATE    = 'if ( type == \'action\' && /^false$/i.test(event.currentTarge
     + ' if ( event.currentTarget.getAttribute(\'target\') != null && event.currentTarget.getAttribute(\'target\') != \'\' || event.currentTarget.getAttribute(\'download\') != null'
     + ' || /#/.test(event.currentTarget.getAttribute(\'href\')) || ' + SCHEME('event') + ' ) { event.stopPropagation(); return; }'
     + ' cancelEvent(event); $popin.isRedirecting = true; triggerEvent(gina, event.target, event.currentTarget.id, $popin); return; } cancelEvent(event);';
+// #B1188: register()'s return for a link carrying a `target`, between the #B1016 / #B1018 test and the #B1015 one
+var REG_TARGET  = 'if ( type == \'link\' && event.currentTarget.getAttribute(\'target\') != null && event.currentTarget.getAttribute(\'target\') != \'\' && ' + ENABLED('event') + ' ) { event.stopPropagation(); return; }';
 var OWN_OPEN    = 'addListener(gina, $link[i], \'click\', function(linkEvent) {';
 var OWN_RETURNS = OWN_OPEN + ' if ( /^false$/i.test(linkEvent.currentTarget.getAttribute(\'data-gina-popin-is-link\')) ) { return; }'
     + ' if ( ( linkEvent.currentTarget.getAttribute(\'download\') != null || ' + SCHEME('linkEvent') + ' ) && ' + ENABLED('linkEvent') + ' ) { return; }'
+    + ' if ( linkEvent.currentTarget.getAttribute(\'target\') != null && linkEvent.currentTarget.getAttribute(\'target\') != \'\' && ' + ENABLED('linkEvent') + ' ) { return; }'
     + ' linkEvent.preventDefault();';
 // the listeners' first statements before the change: present once in the pre-fix bytes
 var REG_WAS = REG_OPEN + ' cancelEvent(event);';
@@ -100,9 +107,9 @@ var OWN_WAS = OWN_OPEN + ' linkEvent.preventDefault();';
  */
 function assertChange(code) {
     assert.equal(count(code, REG_WAS), 0, 'register()\'s click listener no longer opens with its cancel');
-    assert.equal(count(code, REG_TO_BROWSER + ' ' + REG_LATE), 1, 'register()\'s click listener opens with the #B1016 / #B1018 test, then the #B1015 one, then its cancel');
+    assert.equal(count(code, REG_TO_BROWSER + ' ' + REG_TARGET + ' ' + REG_LATE), 1, 'register()\'s click listener opens with the #B1016 / #B1018 test, then the #B1188 target test, then the #B1015 one, then its cancel');
     assert.equal(count(code, OWN_WAS), 0, 'the link\'s own click listener no longer opens with preventDefault()');
-    assert.equal(count(code, OWN_RETURNS), 1, 'the link\'s own click listener returns for an action <a> and for a link left to the browser, before preventDefault()');
+    assert.equal(count(code, OWN_RETURNS), 1, 'the link\'s own click listener returns for an action <a>, for a download or another scheme and for a target, before preventDefault()');
 }
 
 /**
@@ -158,17 +165,19 @@ describe('#B1015 02 - the built bundles carry the change', function () {
     }
     var M_SCHEME_NOT = '(!/^[a-z][a-z0-9+.\\-]*:/i.test(«e».currentTarget.getAttribute(\'href\'))||/^https?:/i.test(«e».currentTarget.getAttribute(\'href\')))';
     var M_DISABLED   = '«e».currentTarget.getAttribute(\'disabled\')!=null&&«e».currentTarget.getAttribute(\'disabled\')!=\'false\'';
-    // …addListener(gina,Gb,'click',function(mb){if(ub!='link'||mb.currentTarget.getAttribute('download')==null&&(!/^[a-z]…:/i.test(…)||/^https?:/i.test(…))||…disabled…)if(ub!='action'||…){cancelEvent(mb);…
+    // …addListener(gina,Gb,'click',function(mb){if(ub!='link'||mb.currentTarget.getAttribute('download')==null&&(!/^[a-z]…:/i.test(…)||/^https?:/i.test(…))||…disabled…)if(ub!='link'||mb.currentTarget.getAttribute('target')==null||mb.currentTarget.getAttribute('target')==''||…disabled…)if(ub!='action'||…){cancelEvent(mb);…
     var MIN_REG_OPEN = shape('addListener(gina,«el»,\'click\',function(«e»){if(«t»!=\'link\'||«e».currentTarget.getAttribute(\'download\')==null&&' + M_SCHEME_NOT + '||' + M_DISABLED + ')'
+        + 'if(«t»!=\'link\'||«e».currentTarget.getAttribute(\'target\')==null||«e».currentTarget.getAttribute(\'target\')==\'\'||' + M_DISABLED + ')'
         + 'if(«t»!=\'action\'||!/^false$/i.test(«e».currentTarget.getAttribute(\'data-gina-popin-is-link\'))||«r».test(«e».currentTarget.id)||!«e».currentTarget.getAttribute(\'href\')'
         + '||«e».currentTarget.getAttribute(\'href\')==\'#\'||' + M_DISABLED + '){cancelEvent(«e»);');
-    // …}else mb.currentTarget.getAttribute('target')!=null&&…||…download…||/#/.test(…)||…scheme…?mb.stopPropagation():(cancelEvent(mb),u.isRedirecting=!0,triggerEvent(gina,mb.target,mb.currentTarget.id,u));else mb.stopPropagation()})
+    // …}else mb.currentTarget.getAttribute('target')!=null&&…||…download…||/#/.test(…)||…scheme…?mb.stopPropagation():(cancelEvent(mb),u.isRedirecting=!0,triggerEvent(gina,mb.target,mb.currentTarget.id,u));else mb.stopPropagation();else mb.stopPropagation()})
     var MIN_REG_LATE = shape('}else «e».currentTarget.getAttribute(\'target\')!=null&&«e».currentTarget.getAttribute(\'target\')!=\'\'||«e».currentTarget.getAttribute(\'download\')!=null'
         + '||/#/.test(«e».currentTarget.getAttribute(\'href\'))||/^[a-z][a-z0-9+.\\-]*:/i.test(«e».currentTarget.getAttribute(\'href\'))&&!/^https?:/i.test(«e».currentTarget.getAttribute(\'href\'))'
-        + '?«e».stopPropagation():(cancelEvent(«e»),«p».isRedirecting=!0,triggerEvent(gina,«e».target,«e».currentTarget.id,«p»));else «e».stopPropagation()})');
-    // …addListener(gina,na[fa],'click',function(ub){if(!/^false$/i.test(…is-link…)&&(…download…==null&&(…scheme…)||…disabled…)){ub.preventDefault();…
+        + '?«e».stopPropagation():(cancelEvent(«e»),«p».isRedirecting=!0,triggerEvent(gina,«e».target,«e».currentTarget.id,«p»));else «e».stopPropagation();else «e».stopPropagation()})');
+    // …addListener(gina,na[fa],'click',function(ub){if(!/^false$/i.test(…is-link…)&&(…download…==null&&(…scheme…)||…disabled…)&&(…target…==null||…target…==''||…disabled…)){ub.preventDefault();…
     var MIN_OWN      = shape('addListener(gina,«a»[«i»],\'click\',function(«e»){if(!/^false$/i.test(«e».currentTarget.getAttribute(\'data-gina-popin-is-link\'))'
-        + '&&(«e».currentTarget.getAttribute(\'download\')==null&&' + M_SCHEME_NOT + '||' + M_DISABLED + ')){«e».preventDefault();');
+        + '&&(«e».currentTarget.getAttribute(\'download\')==null&&' + M_SCHEME_NOT + '||' + M_DISABLED + ')'
+        + '&&(«e».currentTarget.getAttribute(\'target\')==null||«e».currentTarget.getAttribute(\'target\')==\'\'||' + M_DISABLED + ')){«e».preventDefault();');
     // the pre-fix openings, each unique to its listener
     var MIN_REG_WAS  = shape('addListener(gina,«el»,\'click\',function(«e»){cancelEvent(«e»);if(!(\'disabled\'in «e».currentTarget)');
     var MIN_OWN_WAS  = shape('addListener(gina,«a»[«i»],\'click\',function(«e»){«e».preventDefault();var ');
@@ -186,9 +195,9 @@ describe('#B1015 02 - the built bundles carry the change', function () {
         assertChange(distCode);
     });
 
-    it('gina.min.js: register()\'s listener opens with the two tests, and the late link\'s branch leaves a target, a download, a # or another scheme to the browser', function () {
+    it('gina.min.js: register()\'s listener opens with its three tests, and the late link\'s branch leaves a target, a download, a # or another scheme to the browser', function () {
         assert.equal((distMin.match(MIN_REG_WAS) || []).length, 0, 'the listener no longer opens with its cancel');
-        assert.equal((distMin.match(MIN_REG_OPEN) || []).length, 1, 'the listener opens with the #B1016 / #B1018 test, then the #B1015 one');
+        assert.equal((distMin.match(MIN_REG_OPEN) || []).length, 1, 'the listener opens with the #B1016 / #B1018 test, then the #B1188 target test, then the #B1015 one');
         var open = new RegExp(MIN_REG_OPEN.source).exec(distMin);
         var late = new RegExp(MIN_REG_LATE.source).exec(distMin.slice(open.index));
         assert.ok(late, 'the late link\'s branch follows, in the same listener');
@@ -196,7 +205,7 @@ describe('#B1015 02 - the built bundles carry the change', function () {
         assert.equal((distMin.match(MIN_REG_LATE) || []).length, 1);
     });
 
-    it('gina.min.js: the link\'s own listener returns for an action <a> and for a link left to the browser, before preventDefault()', function () {
+    it('gina.min.js: the link\'s own listener returns for an action <a>, for a download or another scheme and for a target, before preventDefault()', function () {
         assert.equal((distMin.match(MIN_OWN_WAS) || []).length, 0, 'the listener no longer opens with preventDefault()');
         assert.equal((distMin.match(MIN_OWN) || []).length, 1);
     });

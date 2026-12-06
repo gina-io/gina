@@ -10,6 +10,9 @@
  * in-popin branch and loaded the link's page into the popin instead of opening its window.
  *
  * Arms (`window.open` is stubbed and records each call; the routes count their requests):
+ * (#B1188: the popin no longer calls `window.open` for a link with a `target`; the browser opens that window, so
+ * 01-03 wait for the opened page and expect the stub to record nothing. With B977_PREFIX_BUNDLE set, 01-03 now
+ * fail: a pre-#B1188 bundle opens the window through the stub, so no page opens.)
  *   01 a click on a span inside `<a target="_blank">` opens that window, and nothing loads into the popin
  *   02 a click on an element two levels inside `<a target="extwin">` opens that window
  *   03 CONTROL — a click on the `<a target="_blank">` itself opens that window
@@ -121,11 +124,17 @@ test.describe('#B977 a click inside a link with a target, in popin content', () 
     test('01 a click on a span inside <a target="_blank"> opens that window, and nothing loads into the popin', async ({ page }) => {
         const errors = collectPageErrors(page);
         const { routeHits, reqs } = await openScene(page);
-        await page.click('dialog[open] #frag a.nested span.in');
+        // #B1188: the browser opens the link's window (the popin no longer calls window.open): wait for that page
+        const [popup] = await Promise.all([
+            page.context().waitForEvent('page', { timeout: 8000 }),
+            page.click('dialog[open] #frag a.nested span.in')
+        ]);
+        await popup.waitForURL('**/b977/ext', { waitUntil: 'commit', timeout: 8000 });
         await page.waitForTimeout(600);
         const s = await readState(page);
-        console.log('[B977 01]', JSON.stringify(s), 'reqs', JSON.stringify(reqs), 'prefix-bundle hits', routeHits.n);
-        expect(s.opens, 'one window opened, with the link\'s href and target').toEqual([['/b977/ext', '_blank']]);
+        console.log('[B977 01]', JSON.stringify(s), 'reqs', JSON.stringify(reqs), 'prefix-bundle hits', routeHits.n, 'popup', popup.url());
+        expect(s.opens, 'the popin opened no window itself (#B1188)').toEqual([]);
+        expect(new URL(popup.url()).pathname, 'one window opened, with the link\'s href').toBe('/b977/ext');
         expect(reqs.ext, 'the link\'s page was not requested into the popin').toBe(0);
         expect(s.frag, 'the popin keeps its content').toBe(true);
         expect(s.ext).toBe(false);
@@ -136,11 +145,19 @@ test.describe('#B977 a click inside a link with a target, in popin content', () 
     test('02 a click on an element two levels inside <a target="extwin"> opens that window', async ({ page }) => {
         const errors = collectPageErrors(page);
         const { routeHits, reqs } = await openScene(page);
-        await page.click('dialog[open] #frag a.deep b.deepb');
+        // #B1188: the browser opens the link's window (the popin no longer calls window.open): wait for that page
+        const [popup] = await Promise.all([
+            page.context().waitForEvent('page', { timeout: 8000 }),
+            page.click('dialog[open] #frag a.deep b.deepb')
+        ]);
+        await popup.waitForURL('**/b977/ext2', { waitUntil: 'commit', timeout: 8000 });
         await page.waitForTimeout(600);
         const s = await readState(page);
-        console.log('[B977 02]', JSON.stringify(s), 'reqs', JSON.stringify(reqs), 'prefix-bundle hits', routeHits.n);
-        expect(s.opens).toEqual([['/b977/ext2', 'extwin']]);
+        const popupName = await popup.evaluate(() => window.name);
+        console.log('[B977 02]', JSON.stringify(s), 'reqs', JSON.stringify(reqs), 'prefix-bundle hits', routeHits.n, 'popup', popup.url(), popupName);
+        expect(s.opens, 'the popin opened no window itself (#B1188)').toEqual([]);
+        expect(new URL(popup.url()).pathname).toBe('/b977/ext2');
+        expect(popupName, 'the window the link names').toBe('extwin');
         expect(reqs.ext2).toBe(0);
         expect(s.frag).toBe(true);
         expect(s.ext).toBe(false);
@@ -150,11 +167,17 @@ test.describe('#B977 a click inside a link with a target, in popin content', () 
     test('03 CONTROL a click on the <a target="_blank"> itself opens that window', async ({ page }) => {
         const errors = collectPageErrors(page);
         const { routeHits, reqs } = await openScene(page);
-        await page.click('dialog[open] #frag a.ext');
+        // #B1188: the browser opens the link's window (the popin no longer calls window.open): wait for that page
+        const [popup] = await Promise.all([
+            page.context().waitForEvent('page', { timeout: 8000 }),
+            page.click('dialog[open] #frag a.ext')
+        ]);
+        await popup.waitForURL('**/b977/ext', { waitUntil: 'commit', timeout: 8000 });
         await page.waitForTimeout(600);
         const s = await readState(page);
-        console.log('[B977 03]', JSON.stringify(s), 'reqs', JSON.stringify(reqs), 'prefix-bundle hits', routeHits.n);
-        expect(s.opens).toEqual([['/b977/ext', '_blank']]);
+        console.log('[B977 03]', JSON.stringify(s), 'reqs', JSON.stringify(reqs), 'prefix-bundle hits', routeHits.n, 'popup', popup.url());
+        expect(s.opens, 'the popin opened no window itself (#B1188)').toEqual([]);
+        expect(new URL(popup.url()).pathname).toBe('/b977/ext');
         expect(reqs.ext).toBe(0);
         expect(s.frag).toBe(true);
         expect(errors).toEqual([]);
