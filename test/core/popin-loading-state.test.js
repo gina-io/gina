@@ -232,6 +232,7 @@ describe('01 - gh#76 §8: the loading shell enters, leaves and tears down an exp
     it('a native close during the shell routes through popinClose to the loading close, and the plugin\'s own close does not re-enter', function () {
         var s = scene();
         s.fns.showLoadingShell(s.$popin, s.$el);
+        s.$el.removeAttribute('open');                       // #B1181 — a real Escape removes `open` before its `close`
         s.$el.dispatchEvent(new s.w.Event('close'));         // the user agent closed it (Escape)
         assert.equal(count(s.log, 'popinClose', 'P'), 1, 'routed to popinClose while loading');
         assert.equal(s.$popin.isLoading, false, 'the loading close ran (through the stub\'s loading branch)');

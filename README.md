@@ -69,48 +69,50 @@ open http://localhost:3100
 
 > **npm 12+** blocks install scripts by default, and gina's post-install bootstraps `~/.gina` and the framework dependencies. Install with `npm install -g gina@latest --allow-scripts=gina`, or allow it once for all global installs with `npm config set allow-scripts=gina --location=user`. (Not needed on npm ≤ 11.)
 
-## What's in 0.7.14
+## What's in 0.7.15
 
-> **Restart your bundles.** Every fix in this release is server-side:
-> `gina.min.js` is unchanged since 0.7.13, so a bundle restart picks the release
-> up and no bundle needs rebuilding.
+> **Restart your bundles *and* rebuild them.** Most fixes in this release are
+> in the browser bundle (the popin, link and form plugins), so `gina.min.js`
+> changed and `gina bundle:restart` alone leaves the old client running:
+> rebuild each consuming bundle, then restart it. If your build copies
+> `gina.min.js` into your own static files, rebuild that copy before the
+> restart.
 
-> **Read before upgrading — some changes can change an answer.** A route's
-> output cache now stores a page per forwarded scheme, host, prefix and
-> language: a script that pre-fills cached routes fills only the entries for the
-> values it sends, and entries stored before the upgrade are not read after it.
-> A cached route's response now names `Accept-Language`, `Cookie` and the
-> forwarded headers in `Vary`, so a browser fetches the page again after a
-> cookie changes; check how a shared cache in front of a `public` route treats
-> `Vary: Cookie`. A SQLite method whose statement is `INSERT`, `UPDATE` or
-> `DELETE … RETURNING` now returns its rows. `req.routing.method` is upper case
-> on every request. Outside dev mode a changed swig template reaches a running
-> bundle at its restart. The [migration notes](https://gina.io/docs/migration)
+> **Read before upgrading — some changes can change an answer.** A popin now
+> loads only URLs on the page's own site: any other URL is refused before any
+> request (`error` with status `0`), and a link to another site in popin
+> content is followed by the browser. A popin load writes into the popin only
+> an answer declared as HTML: any other `2xx` answer, and an answer sent as an
+> attachment, is saved as a file. A link with a `target` in popin content is
+> opened by the browser. A link's or a form's answer sent with a bare
+> `attachment` is saved, and a form's `success` then receives the saved file's
+> summary. A PostgreSQL write with `RETURNING` returns its rows instead of
+> `{ changes, command }`. The [migration notes](https://gina.io/docs/migration)
 > list every behaviour change.
 
-**A security and output-cache release.** Four security fixes: a route's output
-cache no longer serves the host and language of the request that filled an
-entry to every later visitor; a malformed `Origin` or `Host` no longer stops a
-bundle; an empty `access-control-allow-origin` answers each request with its
-origin as received; and a request method Node does not accept gets a 501
-instead of being compiled as a regular expression. A cache hit now sends the
-right `Vary`, `Access-Control-Allow-Origin` and rate-limit headers; a bundle that
-enables `server.rateLimit` or `server.idempotency` boots; SQLite methods return
-the rows their statements return; and the dev Inspector reads Couchbase plans
-more exactly, and outside dev mode swig compiles each include once per
-process. Full detail in [CHANGELOG.md](./CHANGELOG.md).
+**A popin security release.** Six security fixes for popins: a popin no longer
+writes a file's bytes into the page, no longer loads another site, follows a
+JSON location only when it is an http(s) URL and leaves a link with a `target`
+to the browser; a link's, a form's or a popin's own answer is written into a
+popin only when it comes from the page's site. Also: the MySQL and PostgreSQL
+connectors ask the driver whether a statement returned rows, a Couchbase
+`@return {boolean}` statement always answers, a WebSocket-over-HTTP/2 session
+closes when the peer ends its stream, a route lookup leaves the request as it
+found it, and `data-gina-dialog` triggers open popins as
+`data-gina-popin-name` triggers do. Full detail in [CHANGELOG.md](./CHANGELOG.md).
 
-- **Security — the output cache stores a page per host and language (#B1132).** A route's output cache keyed a page on its URL alone, so the request that filled an entry decided, for every later visitor until the entry expired, the host in its links and form actions, its webroot and its language; where a bundle accepts a client's `Host` or `X-Forwarded-Host`, a request carrying another host could send every visitor's links and form submissions there. The key now also carries the request's forwarded scheme and host, its forwarded prefix and the culture its headers select, and `GET /_gina/cache/stats` lists each entry's `variant`.
-- **Security — a malformed `Origin` or `Host` no longer stops a bundle (#B1166).** The rule that picks `Access-Control-Allow-Origin` compiled regular expressions from the request: an `Origin` or `Host` that is not a valid pattern, or a request with no `Host`, made it throw, which stopped the bundle on a static file and left a page unanswered. It now compiles nothing from the request, and a rule that throws sends no header and logs the error.
-- **Security — an empty `access-control-allow-origin` (#B1167).** The `{bundle@project}` token substitution meant for a configured value also ran on the request's own `Origin`. A token is now resolved in a configured value only, and the request's origin is answered as received.
-- **Security — HTTP/2 request methods (#B1168).** gina compiled the request's method as a regular expression. Over HTTP/2, where a client can send any token as its method, `*` or `+` left the request unanswered, `.` matched every rule, and a long run of `.*` held the bundle for seconds. A method that is not in Node's `http.METHODS` now gets a 501, and the method is matched as text.
-- **Fixed — output-cache headers (#B1164, #B1104, #B1105).** A cached route's responses name in `Vary` the request headers its page depends on; a hit answers each cross-origin caller with its own `Access-Control-Allow-Origin`, by the same rule as an uncached response; and a hit no longer sends the `RateLimit` and `RateLimit-Policy` headers of the caller that filled the entry.
-- **Fixed — `server.rateLimit` and `server.idempotency` (#B1165).** A bundle that enables either no longer refuses to boot with "[kv] not configured": the kv namespaces are installed before the engine starts.
-- **Fixed — SQLite statements that return rows (#B1169, #B1173).** A `.sql` method whose statement starts with `WITH`, `VALUES` or a reading `PRAGMA` returns its rows, and one whose statement is `INSERT`, `UPDATE` or `DELETE … RETURNING` returns the rows its `RETURNING` clause lists: the connector asks each statement whether it returns rows (`columns()` on node:sqlite, `reader` or `columnNames` on bun:sqlite).
-- **Fixed — JSON files with comments (#B1170).** A `//` inside a quoted value no longer cuts its line when `requireJSON()` or `parseJSONWithComments()` strips comments.
-- **Fixed — `req.routing.method` (#B1171).** It is upper case on every request to a route; the requests answered from the route cache read it in lower case.
-- **Fixed — the dev Inspector and Couchbase plans (#B1161, #B1162, #B1163).** The index badge reads the plans Couchbase lists for subqueries; a statement that reads no keyspace (`SELECT 1`, a `FROM` over an expression, a `bulkInsert`) shows `no keyspace read`; and a `bulkInsert` sends no `EXPLAIN`.
-- **Fixed — swig includes are compiled once per process (#B1176).** Outside dev mode an `{% include %}` was read and compiled again on every render, once per iteration inside a `{% for %}` loop; it is now compiled once per bundle process, so a template change reaches a running bundle at its restart.
+- **Security — a popin no longer writes a file's bytes into the page (#B1183).** A popin load wrote every `2xx` answer but JSON into the popin, so markup inside a file (an attachment, a PDF, an archive, a text) ran in the page. Only an answer declared as HTML and not sent as an attachment is written now; any other is saved as a file from the same request, and the popin is left as it was.
+- **Security — a popin no longer loads another site (#B1184).** A popin requested any URL, so another site that allowed the page by CORS had its markup written into the popin. Every popin URL is resolved first: the page's own origin and another origin of the same site load as before, any other URL is refused before any request, and a link to another site in popin content is left to the browser.
+- **Security — a JSON location must be an http(s) URL (#B1185).** A JSON answer's `location`, `popin.location` or `popin.url` was followed with no check, so a `javascript:` URL ran in the page. A URL that does not resolve to `http:` or `https:` is refused now (`error` with status `422`).
+- **Security — a link with a `target` in a popin keeps its `rel` (#B1188).** The popin cancelled the click and opened the window by script, so the opened page kept `window.opener` and received the Referer whatever the link's `rel`. Such a link is left to the browser now.
+- **Security — answers from another site are not written into a popin (#B1189, #B1191).** A link's or a form's answer inside an open popin, and a popin's own answer after a redirect, were written into the popin whatever site they came from. They are written now only when the URL they came from, after redirects, is on the page's site; the rule is published as `gina.popin.isUrlAllowed(url)`.
+- **Changed — MySQL and PostgreSQL statements that return rows (#B1172).** The connectors ask the driver's answer whether a statement returned rows: a `WITH … SELECT`, a `VALUES` and a `SHOW` return their rows, and a PostgreSQL write with `RETURNING` returns its rows instead of `{ changes, command }`.
+- **Fixed — a Couchbase `@return {boolean}` statement always answers (#B1177).** A statement that matched no row, returned a `null` row or failed left its caller waiting; it now settles `false`, `true` or with its error.
+- **Fixed — a WebSocket-over-HTTP/2 session closes when the peer ends its stream (#B1142),** with `1006`, instead of holding one of the connection's streams.
+- **Fixed — a route lookup leaves the request as it found it (#B1159).** `lib.routing.getRouteByUrl()` undoes the values a failed candidate bound into `req.params` and into the method's bag.
+- **Fixed — declarative popin triggers (#B1179).** A `data-gina-dialog` trigger binds the popin's forms with its validator and applies its content once per open, even when the page registered its own `loaded` handler, and an `<a>` trigger inside popin content opens its dialog.
+- **Fixed — popins, links and attachments (#B1181, #B289, #B1186, #B1187, #B1190).** A popin closed and opened again in the same task opens; an answer sent with a bare `attachment` is saved; a form's attachment typed JSON or HTML reaches `success`; a JSON redirect whose `target` is `_self` loads into the popin; and a swapped region's `data-gina-link` anchors are registered.
+- **Fixed — the dev Inspector labels a Couchbase `JOIN` or `NEST … ON KEYS` (#B1174).**
 
 ## Documentation
 

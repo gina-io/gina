@@ -470,15 +470,21 @@ test.describe('#B974 / #B975 — closing a popin after a link inside it loaded a
             window.gina.popin.getPopinByName('D').loadContent(document.querySelector('dialog[open]').innerHTML);
         });
         await page.waitForSelector('dialog[open] #fragA a.ext', { timeout: 8000 });
-        await page.click('dialog[open] #fragA a.ext');
+        // #B1188: the browser opens the link's window (the popin no longer calls window.open): wait for that page
+        const [popup] = await Promise.all([
+            page.context().waitForEvent('page', { timeout: 8000 }),
+            page.click('dialog[open] #fragA a.ext')
+        ]);
+        await popup.waitForURL('**/b974/fragExt', { waitUntil: 'commit', timeout: 8000 });
         await page.waitForTimeout(400);
         const after = await readState(page, 'D');
         const opens = await page.evaluate(() => window.__b974opens.slice());
         await page.evaluate(() => window.gina.popin.close('D'));
         await page.waitForTimeout(400);
         const closed = await readState(page, 'D');
-        console.log('[B974 12] after the click', JSON.stringify(after), 'opens', JSON.stringify(opens), 'after gina.popin.close', JSON.stringify(closed));
-        expect(opens, 'the link opened another window').toEqual(['_blank']);
+        console.log('[B974 12] after the click', JSON.stringify(after), 'opens', JSON.stringify(opens), 'popup', popup.url(), 'after gina.popin.close', JSON.stringify(closed));
+        expect(opens, 'the popin opened no window itself (#B1188)').toEqual([]);
+        expect(new URL(popup.url()).pathname, 'the link opened another window').toBe('/b974/fragExt');
         expect(after.isOpen, 'the popin stays open on its own content').toBe(true);
         expect(after.fragA).toBe(true);
         expect(closed.isOpen, 'RED pre-fix: the flag the link set is never cleared').toBe(false);

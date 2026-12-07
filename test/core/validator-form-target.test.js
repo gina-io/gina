@@ -790,8 +790,9 @@ describe('§10 gh#76 §6 wiring pins', function () {
         assert.ok(a.indexOf('var applyResponseOverrides = function(') < a.indexOf('var applySwap = function('));
     });
     it('the read sits inside the html branch — after the answer is known to be HTML, before the target fork — and never on the JSON branch', function () {
-        var jsonGate = a.indexOf("if ( /\\/json/.test( contentType ) ) {");
-        var htmlGate = a.indexOf("if ( /\\/html/.test( contentType ) ) {");
+        // #B1186 — both gates skip an answer already saved as a file (`!blob &&`)
+        var jsonGate = a.indexOf("if ( !blob && /\\/json/.test( contentType ) ) {");
+        var htmlGate = a.indexOf("if ( !blob && /\\/html/.test( contentType ) ) {");
         var readIdx  = a.indexOf('applyResponseOverrides(xhr, sendCtx, $target, id);');
         var fork     = a.indexOf('else if ( sendCtx.target ) {');
         assert.ok(jsonGate > -1 && htmlGate > jsonGate, 'both content-type gates located, JSON first (slice control)');

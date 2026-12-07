@@ -31,13 +31,15 @@ var _src, _dist;
 function getSrc()  { return _src  || (_src  = fs.readFileSync(POPIN_SRC, 'utf8')); }
 function getDist() { return _dist || (_dist = fs.readFileSync(DIST_JS, 'utf8')); }
 
-/** The declarative trigger's loaded-listener block: from its guard comment to the closing `});`. */
+/** The declarative trigger's loaded-listener block, from its once-per-popin guard to where the popin keeps it
+ *  (#B1179 (b), approved re-point, ruling 186: the guard no longer reads the shared gina.events name). */
 function listenerBlock(src) {
-    var start = src.indexOf("if ( typeof(gina.events[loadedEvt]) == 'undefined' ) {");
-    assert.ok(start > -1, 'the once-guarded declarative loaded.<id> registration is present');
-    var end = src.indexOf('});', start);
+    var start = src.indexOf('if ( !existing._declarativeLoaded ) {');
+    assert.ok(start > -1, 'the once-per-popin declarative loaded.<id> registration is present');
+    var endNeedle = 'existing._declarativeLoaded = { el: $loadedEl, fn: onDeclarativeLoaded };';
+    var end = src.indexOf(endNeedle, start);
     assert.ok(end > start, 'the registration closes');
-    return src.slice(start, end + 3);
+    return src.slice(start, end + endNeedle.length);
 }
 
 
