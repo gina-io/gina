@@ -960,6 +960,38 @@ define('gina/popin', [ 'require', 'lib/domain', 'lib/loading-state', 'lib/merge'
         }
 
         /**
+         * refusePopinLoadAnswer
+         *
+         * #B1191 — settles a popin load whose HTML answer came from another site, read on the URL it came from after
+         * redirects (isPopinAnswerAllowed, #B1189): nothing is written; `error.<id>` fires on the popin's element with
+         * `{ status: 0, error }` (refusePopinAnswer, whose dev-mode warning names the popin and the URL); a loading
+         * shell closes, as after a failed load. Before, popinLoad checked only the URL it requested (#B1184), so a URL
+         * on the page's site that answered with a redirect to another site allowing the page by CORS had that site's
+         * markup written into the popin, where it ran in the page.
+         *
+         * @inner
+         * @param {object} $popin - the popin the load was for
+         * @param {object} $el - the popin's element
+         * @param {object} xhr - the settled transport
+         * @param {string} url - the URL requested
+         * @returns {void}
+         *
+         * @example
+         * if ( !isPopinAnswerAllowed(xhr, url) ) { refusePopinLoadAnswer($popin, $el, xhr, url); return; }
+         */
+        function refusePopinLoadAnswer($popin, $el, xhr, url) {
+            var result = refusePopinAnswer(xhr, url, $popin.name, 'load');
+            instance.eventData.error = result;
+            if (GINA_ENV_IS_DEV) {
+                updateToolbar(result, true);
+            }
+            triggerEvent(gina, $el, 'error.' + $popin.id, result);
+            if ( $popin.isLoading && !$popin.isOpen ) {
+                closeLoadingShell($popin);
+            }
+        }
+
+        /**
          * preloadFetch — small same-origin GET that mirrors popinLoad's `X-Requested-With`
          * + credentials so a preloaded response is interchangeable with a click-time load.
          * #B1184 — another origin is never warmed, a protocol-relative one (`//host/x`) included, which the former
@@ -969,6 +1001,9 @@ define('gina/popin', [ 'require', 'lib/domain', 'lib/loading-state', 'lib/merge'
          * #B1183 — a file answer (isPopinFileAnswer) is never cached: the warm is aborted at the
          * headers, so it settles with status 0, its waiters get `null` and an adopting click loads
          * the URL itself, which saves the file.
+         *
+         * #B1191 — nor is an answer a redirect brought from another site (isPopinAnswerAllowed, read on the URL it
+         * came from): its waiters get `null`, so an adopting click loads the URL itself, and popinLoad refuses it.
          *
          * @inner
          * @param {string} url - same-origin popin content URL
@@ -1020,7 +1055,11 @@ define('gina/popin', [ 'require', 'lib/domain', 'lib/loading-state', 'lib/merge'
                     // handles isXhrRedirect/reload/JSON exactly as a non-preloaded click.
                     // Mirrors popinLoad's own detection (`/application\/json/.test(Content-Type)`).
                     var _ct = xhrPreload.getResponseHeader('Content-Type');
-                    if ( /^2/.test(xhrPreload.status) && !/application\/json/.test(_ct || '') ) {
+                    // #B1191 — nor an answer a redirect brought from another site (isPopinAnswerAllowed, read on the
+                    // URL it came from): its waiters get `null`, so an adopting click loads the URL itself, and
+                    // popinLoad refuses that answer
+                    // was: if ( /^2/.test(xhrPreload.status) && !/application\/json/.test(_ct || '') )
+                    if ( /^2/.test(xhrPreload.status) && !/application\/json/.test(_ct || '') && isPopinAnswerAllowed(xhrPreload, url) ) {
                         preloadCache[url] = xhrPreload.responseText;
                         for ( var _w = 0; _w < _waiters.length; ++_w ) { _waiters[_w](xhrPreload.responseText); }
                     } else {
@@ -3060,6 +3099,12 @@ define('gina/popin', [ 'require', 'lib/domain', 'lib/loading-state', 'lib/merge'
          * a 422, a loading shell closed, a dev-mode warning. #B1187 — a JSON `target` named `blank`, `self`, `parent`
          * or `top` gains its `_`; one written `_self` stays `_self` (it became `__self`, which opened a window).
          *
+         * #B1191 — an HTML answer is written only when the URL it came from, after redirects, is on the page's site
+         * (isPopinAnswerAllowed, the rule of a link's and a form's answer, #B1189): a URL on the site that answers with
+         * a redirect to another site is refused like a URL of another site: nothing is written, `error.<id>` fires with
+         * `{ status: 0, error }`, a loading shell closes, a dev-mode warning names the URL (refusePopinLoadAnswer). A
+         * JSON answer keeps its protocol (#B1185), a file answer its save (#B1183).
+         *
          * @param {string} name - the popin's name
          * @param {string} url - the content's URL
          * @param {object} [options] - XHR options, merged over the plugin's defaults. Copied
@@ -3329,6 +3374,13 @@ define('gina/popin', [ 'require', 'lib/domain', 'lib/loading-state', 'lib/merge'
                             // #B1183 — a file answer with a body is saved, never written: no `loaded`, no `success`
                             if ( fileAnswer && xhr.response && ( xhr.response.size || xhr.response.length ) ) {
                                 savePopinFile($popin, xhr, url);
+                                return;
+                            }
+                            // #B1191 — an HTML answer a redirect brought from another site is not written: read on the
+                            // URL it came from (xhr.responseURL), as a link's and a form's answer are (#B1189); the
+                            // check above (#B1184) read only the URL requested. JSON keeps its protocol (#B1185)
+                            if ( !/application\/json/.test( xhr.getResponseHeader("Content-Type") ) && !isPopinAnswerAllowed(xhr, url) ) {
+                                refusePopinLoadAnswer($popin, $el, xhr, url);
                                 return;
                             }
                             try {
