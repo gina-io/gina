@@ -1,3 +1,0 @@
-kind: Fixed
-body: 'A popin opened by a `data-gina-dialog` trigger now shows its content when the page registered its own `loaded` handler on that popin before the first open: the trigger''s listener is attached once per popin, on the popin''s element, instead of being skipped while such a handler held the event name. Each reopen applies the content once (before, once more per reopen), and a later open of the same popin by a `data-gina-popin-name` trigger applies it once (before, twice). `gina.min.js` changes: run `gina bundle:build` after the upgrade (#B1179).'
-time: 2026-11-28T17:40:02+01:00

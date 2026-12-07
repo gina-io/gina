@@ -1,3 +1,0 @@
-kind: Fixed
-body: 'A form''s answer sent as an attachment and typed JSON or HTML now reaches `success` once it is saved: the validator then read the saved file''s body as JSON or HTML, which fails on a file saved from a blob request, so the file was saved and `error` fired with a `422` instead. The validator now reads the body only when no file was saved, as a link''s answers (`data-gina-link`) already do, and `success` receives the saved file''s summary (`status`, `statusText`, `responseType`, `type`, `size`). `gina.min.js` changes: run `gina bundle:build` after the upgrade (#B1186).'
-time: 2026-12-04T17:04:56+01:00

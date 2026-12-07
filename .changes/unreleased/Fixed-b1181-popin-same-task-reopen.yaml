@@ -1,3 +1,0 @@
-kind: Fixed
-body: 'A popin closed and opened again in the same task now opens: page code that closes a popin and then opens the same popin at once (a trigger click, `gina.popin.load(name, url).open()`, a `data-gina-dialog` trigger) had the native `close` event of the close run after the new open, which cancelled its load (a popin with `preOpen`) or closed it once its content had landed. A click by a person runs in a later task and was not affected. `gina.min.js` changes: run `gina bundle:build` after the upgrade (#B1181).'
-time: 2026-11-28T19:46:38+01:00

@@ -1,3 +1,0 @@
-kind: Fixed
-body: 'A popin''s JSON redirect with `isXhrRedirect` and the `target` `_self` now loads into the popin: every `target` gained a `_`, so `_self` became `__self` and opened a window of that name, and any named target gained a `_`. Only `blank`, `self`, `parent` and `top` gain one now. `gina.min.js` changes: run `gina bundle:build` after the upgrade (#B1187).'
-time: 2026-12-05T19:05:27+01:00
