@@ -117,7 +117,7 @@
   "dependencies": {
     "@rhinostone/busboy": "^1.6.1",
     "@rhinostone/swig": "^2.12.1",
-    "engine.io": "^6.6.10",
+    "engine.io": "^6.6.13",
     "psl": "^1.15.0",
     "ws": "^8.23.0"
   },
