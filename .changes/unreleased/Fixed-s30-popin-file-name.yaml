@@ -1,0 +1,3 @@
+kind: Fixed
+body: 'When a popin''s answer is a file that gives no `Content-Disposition` name, the popin names it from the last segment of its URL. Trimming the trailing `/` used a regular expression that took quadratic time on a URL with many `/` before that segment (half a second for 40,000 in V8); a loop trims them in linear time now, and the names are the same. The fix is in the browser bundle: rebuild each bundle to take it (#S30).'
+time: 2026-12-11T11:44:29+01:00

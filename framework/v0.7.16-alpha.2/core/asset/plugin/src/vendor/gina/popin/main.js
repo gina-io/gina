@@ -2967,7 +2967,15 @@ define('gina/popin', [ 'require', 'lib/domain', 'lib/loading-state', 'lib/merge'
                 : new Blob([xhr.response], { type: contentType });
             var fileName = getFilenameFromContentDisposition(popinDisposition(xhr));
             if ( !fileName ) {
-                fileName = String(url || '').split('#')[0].split('?')[0].replace(/\/+$/, '').split('/').pop() || '';
+                // #S30 (CodeQL 6502) — `/\/+$/` is quadratic on a path of many '/' followed by another
+                // character (40k slashes: 0.5 s in V8); a loop trims the trailing '/' in linear time, same name.
+                // was: fileName = String(url || '').split('#')[0].split('?')[0].replace(/\/+$/, '').split('/').pop() || '';
+                var popinFilePath = String(url || '').split('#')[0].split('?')[0];
+                var popinFileEnd  = popinFilePath.length;
+                while ( popinFileEnd > 0 && popinFilePath.charAt(popinFileEnd - 1) === '/' ) {
+                    --popinFileEnd;
+                }
+                fileName = popinFilePath.substring(0, popinFileEnd).split('/').pop() || '';
                 try {
                     fileName = decodeURIComponent(fileName);
                 } catch (decodeErr) {
