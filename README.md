@@ -69,50 +69,34 @@ open http://localhost:3100
 
 > **npm 12+** blocks install scripts by default, and gina's post-install bootstraps `~/.gina` and the framework dependencies. Install with `npm install -g gina@latest --allow-scripts=gina`, or allow it once for all global installs with `npm config set allow-scripts=gina --location=user`. (Not needed on npm ≤ 11.)
 
-## What's in 0.7.15
+## What's in 0.7.16
 
-> **Restart your bundles *and* rebuild them.** Most fixes in this release are
-> in the browser bundle (the popin, link and form plugins), so `gina.min.js`
-> changed and `gina bundle:restart` alone leaves the old client running:
-> rebuild each consuming bundle, then restart it. If your build copies
-> `gina.min.js` into your own static files, rebuild that copy before the
-> restart.
+> **Restart your bundles *and* rebuild them.** One fix in this release is in
+> the browser bundle (the popin plugin), so `gina.min.js` changed and
+> `gina bundle:restart` alone leaves the old client running: rebuild each
+> consuming bundle, then restart it. If your build copies `gina.min.js` into
+> your own static files, rebuild that copy before the restart.
 
-> **Read before upgrading — some changes can change an answer.** A popin now
-> loads only URLs on the page's own site: any other URL is refused before any
-> request (`error` with status `0`), and a link to another site in popin
-> content is followed by the browser. A popin load writes into the popin only
-> an answer declared as HTML: any other `2xx` answer, and an answer sent as an
-> attachment, is saved as a file. A link with a `target` in popin content is
-> opened by the browser. A link's or a form's answer sent with a bare
-> `attachment` is saved, and a form's `success` then receives the saved file's
-> summary. A PostgreSQL write with `RETURNING` returns its rows instead of
-> `{ changes, command }`. The [migration notes](https://gina.io/docs/migration)
-> list every behaviour change.
+> **Read before upgrading — two changes can change what you see.** A
+> redirect's `info` log line no longer carries the target's query string and
+> fragment: the full target is logged at `debug`. In attach mode, engine.io
+> 6.6.13 refuses by default a polling request body of more than 10,000 chunks
+> (`413`) or one that takes more than 30 seconds to arrive (`408`);
+> `maxBufferedChunks` and `httpRequestBodyTimeout` in the `ioServer` block
+> change them. The [migration notes](https://gina.io/docs/migration) list
+> every change.
 
-**A popin security release.** Six security fixes for popins: a popin no longer
-writes a file's bytes into the page, no longer loads another site, follows a
-JSON location only when it is an http(s) URL and leaves a link with a `target`
-to the browser; a link's, a form's or a popin's own answer is written into a
-popin only when it comes from the page's site. Also: the MySQL and PostgreSQL
-connectors ask the driver whether a statement returned rows, a Couchbase
-`@return {boolean}` statement always answers, a WebSocket-over-HTTP/2 session
-closes when the peer ends its stream, a route lookup leaves the request as it
-found it, and `data-gina-dialog` triggers open popins as
-`data-gina-popin-name` triggers do. Full detail in [CHANGELOG.md](./CHANGELOG.md).
+**A security patch release.** Three security fixes: on the Express engine,
+`self.redirect()` no longer carries one request's fields to another (a 0.7.15
+regression); a redirect's `info` log line leaves out the target's query
+string, and log redaction masks the signatures of S3 and GCS signed URLs; the
+`engine.io` floor is raised to `^6.6.13`. Also: the popin names a saved file
+in linear time. Full detail in [CHANGELOG.md](./CHANGELOG.md).
 
-- **Security — a popin no longer writes a file's bytes into the page (#B1183).** A popin load wrote every `2xx` answer but JSON into the popin, so markup inside a file (an attachment, a PDF, an archive, a text) ran in the page. Only an answer declared as HTML and not sent as an attachment is written now; any other is saved as a file from the same request, and the popin is left as it was.
-- **Security — a popin no longer loads another site (#B1184).** A popin requested any URL, so another site that allowed the page by CORS had its markup written into the popin. Every popin URL is resolved first: the page's own origin and another origin of the same site load as before, any other URL is refused before any request, and a link to another site in popin content is left to the browser.
-- **Security — a JSON location must be an http(s) URL (#B1185).** A JSON answer's `location`, `popin.location` or `popin.url` was followed with no check, so a `javascript:` URL ran in the page. A URL that does not resolve to `http:` or `https:` is refused now (`error` with status `422`).
-- **Security — a link with a `target` in a popin keeps its `rel` (#B1188).** The popin cancelled the click and opened the window by script, so the opened page kept `window.opener` and received the Referer whatever the link's `rel`. Such a link is left to the browser now.
-- **Security — answers from another site are not written into a popin (#B1189, #B1191).** A link's or a form's answer inside an open popin, and a popin's own answer after a redirect, were written into the popin whatever site they came from. They are written now only when the URL they came from, after redirects, is on the page's site; the rule is published as `gina.popin.isUrlAllowed(url)`.
-- **Changed — MySQL and PostgreSQL statements that return rows (#B1172).** The connectors ask the driver's answer whether a statement returned rows: a `WITH … SELECT`, a `VALUES` and a `SHOW` return their rows, and a PostgreSQL write with `RETURNING` returns its rows instead of `{ changes, command }`.
-- **Fixed — a Couchbase `@return {boolean}` statement always answers (#B1177).** A statement that matched no row, returned a `null` row or failed left its caller waiting; it now settles `false`, `true` or with its error.
-- **Fixed — a WebSocket-over-HTTP/2 session closes when the peer ends its stream (#B1142),** with `1006`, instead of holding one of the connection's streams.
-- **Fixed — a route lookup leaves the request as it found it (#B1159).** `lib.routing.getRouteByUrl()` undoes the values a failed candidate bound into `req.params` and into the method's bag.
-- **Fixed — declarative popin triggers (#B1179).** A `data-gina-dialog` trigger binds the popin's forms with its validator and applies its content once per open, even when the page registered its own `loaded` handler, and an `<a>` trigger inside popin content opens its dialog.
-- **Fixed — popins, links and attachments (#B1181, #B289, #B1186, #B1187, #B1190).** A popin closed and opened again in the same task opens; an answer sent with a bare `attachment` is saved; a form's attachment typed JSON or HTML reaches `success`; a JSON redirect whose `target` is `_self` loads into the popin; and a swapped region's `data-gina-link` anchors are registered.
-- **Fixed — the dev Inspector labels a Couchbase `JOIN` or `NEST … ON KEYS` (#B1174).**
+- **Security — `self.redirect()` on the Express engine no longer carries one request's fields to another (#B1180).** Since 0.7.15, a POST action that called `self.redirect()` with a path could leave its fields on a function that Express shares between all requests, so a later redirect, from any request, carried them, and a POST field named `name` made the redirect answer 500. Isaac, the default engine, was not affected.
+- **Security — a redirect's `info` log line leaves out the target's query string (#B1193).** The line now holds the target without its query string and fragment; the full target is logged at `debug`, through the same redaction, and the `Location` header is unchanged. Log redaction also masks `X-Amz-Signature` and `X-Goog-Signature`, the signatures of S3 and GCS signed URLs.
+- **Security — the `engine.io` floor is `^6.6.13` (#S28).** It is the first release patched for both GHSA-v775-f652-7rv6 and GHSA-c8pq-854x-25q2; gina loads engine.io only for a bundle whose `ioServer.integrationMode` is `"attach"`.
+- **Fixed — the popin names a saved file in linear time (#S30).** Trimming the trailing `/` of the URL a saved file is named from took quadratic time on a URL with many `/`; the names are the same.
 
 ## Documentation
 

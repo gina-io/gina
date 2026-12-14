@@ -80,7 +80,7 @@ function Routing() {
      *
      * @inner
      * @private
-     * @param {object} obj - the object to test (a rule's `requirements` or `param`)
+     * @param {object} obj - the object to test (a rule's `requirements` or `param`, or a request, #B1180)
      * @param {string} key - the key to look for
      * @returns {boolean} true when `obj` itself carries `key`
      *
@@ -473,7 +473,10 @@ function Routing() {
             // So, request.delete is {} by default
             if ( /^(delete)$/i.test(method) && uRe.length === uRo.length ) {
                 // just in case
-                if ( typeof(request[method]) == 'undefined' ) {
+                // #B1180 — never write into a bag the request does not own (Express's request
+                // prototype holds a shared `get` function).
+                // was: if ( typeof(request[method]) == 'undefined' ) {
+                if ( !hasOwn(request, method) || typeof(request[method]) == 'undefined' ) {
                     request[method] = {};
                 }
                 for (let p = 0, pLen = uRo.length; p < pLen; p++) {
@@ -905,7 +908,10 @@ function Routing() {
             // filter on method
             if (params.method.toLowerCase() !== requestMethod) return false;
 
-            if ( typeof(request[requestMethod]) == 'undefined' ) {
+            // #B1180 — never write into a bag the request does not own (Express's request prototype
+            // holds a shared `get` function, which a write here would share with every request).
+            // was: if ( typeof(request[requestMethod]) == 'undefined' ) {
+            if ( !hasOwn(request, requestMethod) || typeof(request[requestMethod]) == 'undefined' ) {
                 request[requestMethod] = {}
             }
 
@@ -2008,8 +2014,9 @@ function Routing() {
      * @private
      * @param {object} request - the request handed to getRouteByUrl
      * @param {string} key - `params`, or the bag's key (`request.method.toLowerCase()`)
-     * @returns {?{absent: boolean, ref: ?object, ownKeys: Array<string>, ownValues: Array<*>, has: ?object}}
-     *  `absent` is true when the request holds nothing under `key`; `null` when it holds something
+     * @returns {?{absent: boolean, owned: boolean, ref: ?object, ownKeys: Array<string>, ownValues: Array<*>, has: ?object}}
+     *  `absent` is true when the request OWNS nothing but `undefined` under `key` (an inherited value is
+     *  never its bag, #B1180); `owned` says whether the request owned `key`; `null` when it owns something
      *  that is not an object, which is left as it is
      *
      * @example
@@ -2018,9 +2025,14 @@ function Routing() {
      *  restoreRequestBag(request, 'get', bagSnapshot); // request.get as it was
      */
     var snapshotRequestBag = function(request, key) {
-        var bag = request[key];
+        // #B1180 — an inherited value is never the request's bag: on Express the request's prototype
+        // holds a shared `get` function. `owned` lets the restore put back an own `undefined`.
+        // was: var bag = request[key];
+        var owned = hasOwn(request, key);
+        var bag   = owned ? request[key] : undefined;
         if ( typeof(bag) == 'undefined' ) {
-            return { absent: true, ref: null, ownKeys: [], ownValues: [], has: null };
+            // was: return { absent: true, ref: null, ownKeys: [], ownValues: [], has: null };
+            return { absent: true, owned: owned, ref: null, ownKeys: [], ownValues: [], has: null };
         }
         if ( bag === null || typeof(bag) != 'object' ) {
             return null;
@@ -2030,7 +2042,7 @@ function Routing() {
             ownValues[k] = bag[ownKeys[k]];
             has[ownKeys[k]] = true;
         }
-        return { absent: false, ref: bag, ownKeys: ownKeys, ownValues: ownValues, has: has };
+        return { absent: false, owned: true, ref: bag, ownKeys: ownKeys, ownValues: ownValues, has: has };
     };
 
     /**
@@ -2054,7 +2066,17 @@ function Routing() {
             return;
         }
         if ( snapshot.absent ) {
-            if ( typeof(request[key]) != 'undefined' ) {
+            // #B1180 — the request OWNED the key with the value `undefined` (a POST's `get`): put that
+            // back. Deleting it uncovered what the request's prototype holds under that name (Express's
+            // shared `req.get`), and the next writes landed on that function, for every later request.
+            // was: if ( typeof(request[key]) != 'undefined' ) {
+            // was:     delete request[key];
+            // was: }
+            if ( snapshot.owned ) {
+                if ( !hasOwn(request, key) || typeof(request[key]) != 'undefined' ) {
+                    request[key] = undefined;
+                }
+            } else if ( hasOwn(request, key) ) {
                 delete request[key];
             }
             return;

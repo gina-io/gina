@@ -117,7 +117,11 @@ var DEFAULT_RULES = Object.freeze([
     // `Basic <base64>` — 16+ chars, same reason.
     { name: 'basic',     pattern: '(\\bBasic\\s+)[A-Za-z0-9+\\/=]{16,}',                                flags: 'g',  replacement: '$1' + MARKER },
     // Named credential keys in a query string / form body: keeps the key, masks the value.
-    { name: 'querykey',  pattern: '((?<![\\w.-])(?:access_token|refresh_token|id_token|token|api[_-]?key|apikey|client_secret|secret|password|passwd|pwd|passcode|authorization|auth|signature|sig|otp|session_?token)=)[^&\\s#\'"]+', flags: 'gi', replacement: '$1' + MARKER },
+    // #B1193 — `x-amz-signature` (an S3 SigV4 presigned URL) and `x-goog-signature` (a GCS V4 signed URL) added:
+    // the anchor rejects a key that follows `-`, so `signature` never matched them, and a signed URL that a redirect
+    // target or any other logged URL carried reached the log with its signature. Replaced line, kept for reference:
+    // { name: 'querykey',  pattern: '((?<![\\w.-])(?:access_token|refresh_token|id_token|token|api[_-]?key|apikey|client_secret|secret|password|passwd|pwd|passcode|authorization|auth|signature|sig|otp|session_?token)=)[^&\\s#\'"]+', flags: 'gi', replacement: '$1' + MARKER },
+    { name: 'querykey',  pattern: '((?<![\\w.-])(?:x-amz-signature|x-goog-signature|access_token|refresh_token|id_token|token|api[_-]?key|apikey|client_secret|secret|password|passwd|pwd|passcode|authorization|auth|signature|sig|otp|session_?token)=)[^&\\s#\'"]+', flags: 'gi', replacement: '$1' + MARKER },
     // api-key style headers when a header line is logged.
     { name: 'headerkey', pattern: '(\\b(?:x-api-key|api-key|x-auth-token|x-access-token|x-amz-security-token)\\s*[:=]\\s*)[^\\s,;\'"]+',           flags: 'gi', replacement: '$1' + MARKER }
 ]);

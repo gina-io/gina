@@ -1,6 +1,6 @@
 {
   "name": "gina",
-  "version": "0.7.15",
+  "version": "0.7.16",
   "description": "MVC framework for Node.js and Bun with built-in HTTP/2, multi-bundle architecture, and scope-based data isolation — no Express dependency",
   "keywords": [
     "nodejs",
@@ -76,12 +76,12 @@
     "gina-container": "bin/gina-container",
     "gina-init": "bin/gina-init"
   },
-  "main": "./framework/v0.7.15/core/gna",
+  "main": "./framework/v0.7.16/core/gna",
   "exports": {
     ".": {
       "types": "./types/index.d.ts",
       "import": "./index.mjs",
-      "require": "./framework/v0.7.15/core/gna.js"
+      "require": "./framework/v0.7.16/core/gna.js"
     },
     "./gna": {
       "types": "./types/gna.d.ts",
@@ -117,7 +117,7 @@
   "dependencies": {
     "@rhinostone/busboy": "^1.6.1",
     "@rhinostone/swig": "^2.12.1",
-    "engine.io": "^6.6.10",
+    "engine.io": "^6.6.13",
     "psl": "^1.15.0",
     "ws": "^8.23.0"
   },

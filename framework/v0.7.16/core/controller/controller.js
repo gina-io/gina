@@ -3942,6 +3942,11 @@ function SuperController(options) {
      * [ code ] from the route that dispatched the action for a URL or a route name, and from the
      * route a relative path resolves to when its matcher runs.
      *
+     * The redirect is logged at info as `<METHOD> [<code>] <target>` with the target's query string
+     * and fragment left out (#B1193: up to 0.7.15 the whole target was written there, so a signed URL
+     * or an authorize URL on another site reached the info log with its values); the full target is
+     * logged at debug, through the same redaction.
+     *
      * Add [ keep-params ] to carry the incoming request's query string onto the
      * redirect target (#B352). Default is `false`: the target is used verbatim and the
      * caller's query is dropped, which is the historical behaviour of every redirect
@@ -4644,7 +4649,17 @@ function SuperController(options) {
                     // console.warn(err.stack);
                 }
 
-                console.info(local.req.method.toUpperCase() +' ['+code+'] '+ path);
+                // #B1193 — the target's query string and fragment are no longer written at info. A target on
+                // another site (an identity provider's authorize URL, a storage provider's signed URL) carries
+                // values meant for that site (`state`, `login_hint`, a signature) that no other gina line logs
+                // and that name-based redaction cannot all cover; a same-site target's query is still logged
+                // by the follow-up request's own access line. The full target goes to debug, through the same
+                // redaction. Replaced: console.info(local.req.method.toUpperCase() +' ['+code+'] '+ path);
+                var _logTarget = String(path).split('#')[0].split('?')[0];
+                console.info(local.req.method.toUpperCase() +' ['+code+'] '+ _logTarget);
+                if ( _logTarget !== String(path) ) {
+                    console.debug(local.req.method.toUpperCase() +' ['+code+'] '+ path);
+                }
 
                 // Release per-request refs before exiting — next is already a local copy.
                 local.req = null;
