@@ -130,7 +130,7 @@
     "jsdom": "^31.0.0",
     "nunjucks": "^3.2.4",
     "requirejs": "^2.3.7",
-    "sass": "1.108.1",
+    "sass": "1.109.0",
     "typescript": "^7.0.2"
   },
   "overrides": {
