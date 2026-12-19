@@ -524,6 +524,18 @@ function Archiver() {
      * `archiver-decompress#complete` `(err, target)` for observers. Uses JSZip 3.x
      * (`loadAsync` + per-entry `async('nodebuffer')`).
      *
+     * Every entry name is checked before anything is extracted. An entry whose
+     * path leaves `target` (`../x`, an absolute path), or a file entry that
+     * names `target` itself, refuses the whole archive: the handle receives an
+     * error naming that entry and no entry is written. An error met later, while
+     * an entry is read or written, leaves the entries already extracted in place.
+     *
+     * JSZip removes the `.` and `..` segments from a name when it reads the
+     * archive. A file entry is checked under the name the archive holds as well
+     * as under the cleaned one; for a directory entry only the cleaned name is
+     * known, so a `../x/` directory is created as `x/` inside `target`. When two
+     * entries clean to the same name, the last one is extracted.
+     *
      * @param {string} src - absolute path to the `.zip` archive
      * @param {string} target - output directory (created if missing); entries are
      *  written at their archive-relative paths under it
@@ -573,10 +585,44 @@ function Archiver() {
             var buf = fs.readFileSync(src);
             JSZip.loadAsync(buf).then(function (zip) {
 
-                var entries = [];
-                zip.forEach(function (relPath, entry) {
+                /**
+                 * Tells whether extracting an entry under `name` would leave the
+                 * target directory, or would write a file over it.
+                 *
+                 * @inner
+                 * @private
+                 * @param {string} name - entry name, relative to the target
+                 * @param {boolean} isDir - `true` for a directory entry
+                 * @returns {boolean} `true` when the entry must be refused
+                 */
+                var isUnsafe = function (name, isDir) {
+                    var dest = path.resolve(targetAbs, name);
+                    if ( dest === targetAbs ) {
+                        return !isDir;
+                    }
+                    return dest.indexOf(targetAbs + path.sep) !== 0;
+                };
+
+                // zip-slip guard: an entry must never escape the target dir. Every
+                // entry is checked before the first one is written. The names come
+                // from `zip.files`, because `zip.forEach()` skips an empty name,
+                // which is what JSZip makes of a file entry named `..`.
+                var entries = [], names = Object.keys(zip.files);
+                for (var n = 0, nLen = names.length; n < nLen; ++n) {
+                    var entry    = zip.files[names[n]];
+                    // JSZip names a `./` directory entry `/`: the target itself
+                    var relPath  = ( entry.dir && names[n] === '/' ) ? './' : names[n];
+                    // JSZip cleans `..` out of a file entry's name and keeps the
+                    // archive's own name here. Both are checked: the cleaned name is
+                    // the one written, and on Windows cleaning can uncover a drive
+                    // (`a/../D:/x` becomes `D:/x`).
+                    var original = entry.unsafeOriginalName || relPath;
+                    if ( isUnsafe(original, entry.dir) || isUnsafe(relPath, entry.dir) ) {
+                        run.settle(new Error('unsafe entry path in archive: `'+ original +'`'), null);
+                        return;
+                    }
                     entries.push({ relPath: relPath, entry: entry });
-                });
+                }
 
                 var i = 0;
                 var next = function () {
@@ -586,12 +632,6 @@ function Archiver() {
                     }
                     var it   = entries[i++];
                     var dest = path.resolve(targetAbs, it.relPath);
-
-                    // zip-slip guard: an entry must never escape the target dir
-                    if ( dest !== targetAbs && dest.indexOf(targetAbs + path.sep) !== 0 ) {
-                        run.settle(new Error('unsafe entry path in archive: `'+ it.relPath +'`'), null);
-                        return;
-                    }
 
                     if ( it.entry.dir ) {
                         if ( !fs.existsSync(dest) ) {
