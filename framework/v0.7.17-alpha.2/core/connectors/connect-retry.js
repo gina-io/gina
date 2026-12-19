@@ -76,7 +76,8 @@ var QUERY_MAX_PAUSE = 500;
 
 /**
  * What pg-pool answers when every client stayed busy for `connectionTimeout`. The server
- * is there, so a query does not dial again for it.
+ * is there, so a query does not dial again for it. A caller that left the queue because the
+ * pool dials for it gets the same words for a dial that timed out (#B1197).
  *
  * @constant {RegExp}
  */
@@ -85,15 +86,18 @@ var PG_POOL_BUSY = /^timeout exceeded when trying to connect/;
 /**
  * The pools `retryAcquire` knows: the method that hands a connection out, the event the
  * pool emits when it has opened a new one, and a probe that tells, right after a call,
- * whether the pool is opening a connection for the caller or makes it wait for a busy one.
+ * whether the pool is opening a connection for the caller or puts it in its queue.
+ * `moved` names the events after which a pool may open a connection for a caller that is
+ * already in its queue, without a word to that caller (see `followQueue`).
  * Only public members of the drivers are read.
  *
- * @constant {Object.<string, {acquire: string, opened: string, watch: function(object): {start: function, isDialing: function}}>}
+ * @constant {Object.<string, {acquire: string, opened: string, moved: string[], watch: function(object): {start: function, isDialing: function}}>}
  */
 var POOLS = Object.assign(Object.create(null), {
     mysql: {
         acquire : 'getConnection',
         opened  : 'connection',
+        moved   : [], // mysql2 calls the pool's own method again for that caller
         // mysql2 emits `acquire` or `enqueue` before it returns, unless it opens a connection
         watch   : function(pool) {
             var served = false;
@@ -109,6 +113,7 @@ var POOLS = Object.assign(Object.create(null), {
     postgresql: {
         acquire : 'connect',
         opened  : 'connect',
+        moved   : ['release', 'remove'],
         // pg counts a client from the moment it starts to connect
         watch   : function(pool) {
             var count = 0;
@@ -341,8 +346,10 @@ function retryAcquire(pool, options) {
     var probe   = kind.watch(pool);
     // One warning per outage, however many queries meet it.
     var isDown  = false;
-    // The clocks of the callers that wait for a busy pool, started when the server goes down.
-    var queued  = new Set();
+    // The callers in the pool's queue, oldest first, each by the function that starts its clock. One
+    // that was cut stays until the pool answers it, because the pool still holds it too.
+    var queued    = new Set();
+    var following = false;
 
     /** @inner @param {string} reason - the first failure of an outage */
     function goDown(reason) {
@@ -353,6 +360,29 @@ function retryAcquire(pool, options) {
         queued.forEach(function(startClock) { startClock(); });
     }
 
+    /**
+     * #B1197 — pg-pool puts a caller in its queue when an idle client exists or when the pool is
+     * full, and opens a connection for it later, with no event. Its queue is served in order, so
+     * when it holds fewer callers than `queued`, the oldest ones are being dialled for: their
+     * clocks start. It looks once the pool is done with the current event.
+     *
+     * @inner
+     */
+    function followQueue() {
+        if ( following || !queued.size || typeof(pool.waitingCount) != 'number' ) return;
+        following = true;
+        setImmediate(function() {
+            following = false;
+            var left = queued.size - pool.waitingCount;
+            queued.forEach(function(startClock) {
+                if (left-- <= 0) return;
+                queued.delete(startClock);
+                startClock();
+            });
+        });
+    }
+    kind.moved.forEach(function(event) { pool.on(event, followQueue); });
+
     // Only a connection that was just opened proves it: one that was already there does not.
     pool.on(kind.opened, function goUp() {
         if (!isDown) return;
@@ -362,10 +392,10 @@ function retryAcquire(pool, options) {
 
     /** @inner one caller: `cb(err, connection, …)`, as the driver calls it */
     function acquire(cb) {
-        var startedAt = null, tries = 0, settled = false, answered = false;
+        var startedAt = null, tries = 0, settled = false, answered = false, enqueued = false;
         var lastErr   = null, pauseId = null, cutId = null;
 
-        /** @inner starts at the first dial; for a caller in the queue, at its first failure or when the server goes down */
+        /** @inner starts at the first dial; for a caller in the queue, when the pool dials for it, at its first failure or when the server goes down */
         function startClock() {
             if (startedAt !== null || settled) return;
             startedAt = Date.now();
@@ -375,7 +405,6 @@ function retryAcquire(pool, options) {
         /** @inner */
         function settle() {
             settled = true;
-            queued.delete(startClock);
             clearTimeout(cutId);
             clearTimeout(pauseId);
         }
@@ -394,7 +423,9 @@ function retryAcquire(pool, options) {
         /** @inner what the pool answers to one attempt */
         function onAcquired(err, connection) {
             answered = true;
-            queued.delete(startClock);
+            // true when the pool took this caller out of its queue to dial for it
+            var leftQueue = !queued.delete(startClock) && enqueued;
+            followQueue();
 
             if (settled) {
                 if (!err) connection.release();
@@ -408,7 +439,7 @@ function retryAcquire(pool, options) {
 
             startClock();
             var left = budget.ms - (Date.now() - startedAt);
-            if ( left <= 0 || !isRetryable(err) || (!err.code && PG_POOL_BUSY.test(err.message)) ) {
+            if ( left <= 0 || !isRetryable(err) || (!leftQueue && !err.code && PG_POOL_BUSY.test(err.message)) ) {
                 settle();
                 cb.apply(null, arguments);
                 return;
@@ -419,15 +450,19 @@ function retryAcquire(pool, options) {
             pauseId = setTimeout(attempt, Math.min(QUERY_FIRST_PAUSE * Math.pow(2, tries - 1), QUERY_MAX_PAUSE, left));
         }
 
-        /** @inner asks the pool for a connection, and notes whether it opens one or makes the caller wait */
+        /** @inner asks the pool for a connection, and notes whether it opens one or puts the caller in its queue */
         function ask() {
-            answered = false;
+            answered = enqueued = false;
             probe.start();
             openOne.call(pool, onAcquired);
             if (answered) return;
 
             if ( isDown || probe.isDialing() ) startClock();
-            else if (startedAt === null) queued.add(startClock);
+            if ( !probe.isDialing() ) {
+                enqueued = true;
+                queued.add(startClock);
+                followQueue();
+            }
         }
 
         /** @inner one attempt */
