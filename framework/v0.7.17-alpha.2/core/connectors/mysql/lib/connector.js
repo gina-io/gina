@@ -13,6 +13,7 @@ var lib          = gina.lib;
 var console      = lib.logger;
 var inherits     = lib.inherits;
 var connectRetry = require('./../../connect-retry');
+var queryTimeout = require('./../../query-timeout');
 
 /**
  * MySQL connector — creates a mysql2 connection pool.
@@ -51,6 +52,7 @@ var connectRetry = require('./../../connect-retry');
  * @param {object}  [conf.ssl]              - SSL options passed directly to mysql2
  * @param {number}  [conf.readyTimeout]     - Boot budget in ms, retries included, read by the model layer (default: 50000)
  * @param {number}  [conf.retryTimeout]     - How long a query dials again when it cannot get a connection, in ms (default: 2000, 0 = off)
+ * @param {number}  [conf.queryTimeout]     - How long a statement waits for its answer before its connection is closed, in ms (default: no limit)
  */
 function MysqlConnector(conf) {
     var _conn = null;
@@ -86,6 +88,12 @@ function MysqlConnector(conf) {
         try {
             _conn = mysql.createPool(poolConf);
             _conn._name = conf.database;
+            // #B1195 — before the first connection is opened, so that every one has the limit.
+            var label = '[MysqlConnector][' + conf.database + '] ';
+            queryTimeout.limitStatements(_conn, {
+                ms    : queryTimeout.resolveQueryTimeout(conf.queryTimeout, { label: label, logger: console }),
+                label : label
+            });
             console.debug('[MysqlConnector] pool created for: ' + conf.database);
         } catch (e) {
             _err = new Error('[MysqlConnector] Failed to create pool: ' + e.message);

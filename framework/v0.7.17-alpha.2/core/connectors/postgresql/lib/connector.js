@@ -13,6 +13,7 @@ var lib          = gina.lib;
 var console      = lib.logger;
 var inherits     = lib.inherits;
 var connectRetry = require('./../../connect-retry');
+var queryTimeout = require('./../../query-timeout');
 
 /**
  * PostgreSQL connector — creates a pg connection pool.
@@ -55,6 +56,7 @@ var connectRetry = require('./../../connect-retry');
  * @param {object}  [conf.ssl]                 - SSL options passed directly to pg
  * @param {number}  [conf.readyTimeout]        - Boot budget in ms, retries included, read by the model layer (default: 50000)
  * @param {number}  [conf.retryTimeout]        - How long a query dials again when it cannot get a connection, in ms (default: 2000, 0 = off)
+ * @param {number}  [conf.queryTimeout]        - How long a statement waits for its answer before its connection is closed, in ms (default: no limit)
  */
 function PostgresqlConnector(conf) {
     var _conn = null;
@@ -86,6 +88,12 @@ function PostgresqlConnector(conf) {
             connectionTimeoutMillis : conf.connectionTimeout || 2000
         };
         if (conf.ssl) poolConf.ssl = conf.ssl;
+        // #B1195 — pg answers the caller at the limit, and its pool ends the connection.
+        var limit = queryTimeout.resolveQueryTimeout(conf.queryTimeout, {
+            label  : '[PostgresqlConnector][' + conf.database + '] ',
+            logger : console
+        });
+        if (limit) poolConf.query_timeout = limit;
 
         try {
             _conn = new pg.Pool(poolConf);

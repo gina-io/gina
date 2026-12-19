@@ -135,7 +135,8 @@ var TRANSIENT_PG_SQLSTATE = {
 
 /**
  * The errors node-postgres (`pg`, `pg-pool`) reports with NO code when a connection could
- * not be opened in time or was lost. It is the one place where this module reads a
+ * not be opened in time or was lost, or when a statement got no answer within
+ * `query_timeout`. It is the one place where this module reads a
  * message: there is nothing else to read. They are matched at the start of a line,
  * because an entity method puts its source file on a line before the driver's message.
  *
@@ -143,7 +144,8 @@ var TRANSIENT_PG_SQLSTATE = {
  */
 var TRANSIENT_PG_MESSAGE = [
     { pattern: /^Connection terminated unexpectedly/m, reason: 'postgres:connection-terminated' },
-    { pattern: /^(?:Connection terminated due to connection timeout|timeout exceeded when trying to connect|timeout expired)/m, reason: 'postgres:connection-timeout' }
+    { pattern: /^(?:Connection terminated due to connection timeout|timeout exceeded when trying to connect|timeout expired)/m, reason: 'postgres:connection-timeout' },
+    { pattern: /^Query read timeout/m, reason: 'postgres:query-timeout' }
 ];
 
 /**

@@ -158,6 +158,12 @@
           "description": "MySQL and PostgreSQL. Milliseconds during which a query that cannot get a connection tries to open one again, while the server cannot be reached. Nothing has been sent at that point; a statement that was sent is never sent again. When it is set, the query also stops waiting for a connection in progress at that limit. When it is not, the limit is 2000 and a connection in progress is left to the driver's own timeout. 0 turns the retry off. The time spent waiting for a busy pool does not count.",
           "default": 2000
         },
+        "queryTimeout": {
+          "type": "number",
+          "minimum": 0,
+          "description": "MySQL and PostgreSQL. Milliseconds a statement may wait for its whole answer, rows included. At the limit the query fails with a transient error and its connection is closed; the statement may still have run, and it is never sent again. The time spent waiting for a connection does not count. Unset or 0: no limit. Not the `queryTimeout` of a route, which limits `self.query()` and accepts \"30s\".",
+          "default": 0
+        },
         "useScopeAndCollections": {
           "type": "boolean",
           "description": "Couchbase only. Accepted but currently inert — the connector partitions data via _scope/_collection document fields (one bucket, default collection); named-collection KV access is available per call via entity.getConnection(scope, collection). Reserved for a possible future native scope/collection routing mode.",
