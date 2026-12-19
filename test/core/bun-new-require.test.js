@@ -122,12 +122,10 @@ describe('03 - entity.js: the `arguments` reassignment repair is SCOPE-LIMITED',
     });
 
     it('leaves the NESTED callbacks reading their OWN `arguments`', function () {
-        // These two sit inside `.on(evt, function () {...})`. A non-arrow function
+        // It sits inside `.once(evt, function () {...})`. A non-arrow function
         // has its own `arguments` binding, so it was NEVER the outer reassigned
-        // value — rewriting them to `_args` would silently change behaviour.
+        // value — rewriting it to `_args` would silently change behaviour.
         // A first pass did exactly that; this pin exists so it cannot recur.
-        assert.match(src, /\.apply\(this\[method\], arguments\);/,
-            'the alias-trigger dispatch must forward the CALLBACK\'s own arguments');
         assert.match(src, /this\._arguments\[trigger\]\.push\(arguments\);/,
             'the preemptive buffer must push the CALLBACK\'s own arguments');
     });

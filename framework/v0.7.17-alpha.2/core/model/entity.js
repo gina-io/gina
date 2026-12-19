@@ -673,6 +673,14 @@ function EntitySuper(conn, caller, injected) {
         }
     }
 
+    /**
+     * Buffers an emit of a registered trigger that arrives while nothing listens to it, for the
+     * next caller of that method; applies a callback that waits outside the queues.
+     *
+     * @inner
+     * @private
+     * @param {IArguments} args - The arguments of the `emit` call: the trigger, then its values
+     */
     var setListener = function() {
         // Bun/JSC rejects assigning to `arguments` outright ("Invalid assignment
         // target"), where V8 permits it in sloppy mode. `_args` carries what the
@@ -688,72 +696,38 @@ function EntitySuper(conn, caller, injected) {
             throw new Error('trigger name not properly set: use `#` between the entity name and the method reference');
             process.exit(1)
         } else {
-            if ( self._triggers.indexOf(trigger) < 0 ) {
-                self._triggers.push(trigger);
-
-                // Cap to prevent unbounded growth if numbered variants accumulate (e.g. in loop/recursive emit patterns).
-                var ENTITY_MAX_LISTENERS = 100;
-                self._maxListeners = Math.min(self._maxListeners + 1, ENTITY_MAX_LISTENERS);
-                self.setMaxListeners(self._maxListeners);
-
-                var alias       = trigger.split(/\#/)[1]
-                    , method    = alias.replace(/[0-9]/g, '')
-                    , events    = null
-                    , i         = 0
-                    ;
-
-                self._listeners.push({
-                    shortName   : trigger,
-                    method      : method,
-                    entityName  : self.name
-                });
-
-                events  = self._listeners;
-                i       = events.length-1;
-
-                if ( self._triggers.indexOf(events[i].shortName) > -1 ) {
-                    // reusable event
-                    self
-                        //.off(events[i].shortName, function(){ delete self._callbacks[trigger]; })
-                        .on(events[i].shortName, function () {
-                            console.debug('[ MODEL ][ ENTITY ] DISPATCH:ALIAS_TRIGGER ' + trigger);
-                            this._callbacks[trigger.replace(/[0-9]/g, '')].apply(this[method], arguments);
-                            delete self._callbacks[trigger];
-                        })
-                }
-
+            // #B520 — a numbered variant (`<trigger>1`) no longer comes here: it was given a listener
+            // that applied `_callbacks[<trigger>]` as a function, and that slot is a queue since #M2.
+            if ( typeof(self._callbacks[trigger]) != 'undefined' ) {
+                console.debug('[ MODEL ][ ENTITY ] DISPATCH:CALLBACK_FLUSH ' + trigger);
+                self._callbacks[trigger].apply(this, args);
+                delete self._callbacks[trigger];
             } else {
-                if ( typeof(self._callbacks[trigger]) != 'undefined' ) {
-                    console.debug('[ MODEL ][ ENTITY ] DISPATCH:CALLBACK_FLUSH ' + trigger);
-                    self._callbacks[trigger].apply(this, args);
-                    delete self._callbacks[trigger];
-                } else {
-                    self
-                        // .off(trigger, function(){
-                        //     if (!this._arguments) {
-                        //         this._arguments = {}
-                        //     }
+                self
+                    // .off(trigger, function(){
+                    //     if (!this._arguments) {
+                    //         this._arguments = {}
+                    //     }
 
-                        //     if ( typeof(this._arguments[trigger]) != 'undefined' ) {
-                        //         delete this._arguments[trigger];
-                        //     }
-                        // })
-                        .once(trigger, function () {// buffers an emit that arrives before its listener is attached
-                            if (!this._arguments) {
-                                this._arguments = {}
-                            }
+                    //     if ( typeof(this._arguments[trigger]) != 'undefined' ) {
+                    //         delete this._arguments[trigger];
+                    //     }
+                    // })
+                    .once(trigger, function () {// buffers an emit that arrives before its listener is attached
+                        if (!this._arguments) {
+                            this._arguments = {}
+                        }
 
-                            // #M2 — queue mode: push to array so each concurrent caller consumes
-                            // its own buffered result instead of sharing a single scalar slot.
-                            // Before: scalar assignment silently dropped every emit after the first.
-                            if (!this._arguments[trigger]) {
-                                this._arguments[trigger] = [];
-                            }
-                            console.debug('[ MODEL ][ ENTITY ] DISPATCH:PREEMPTIVE_BUFFER ' + trigger);
-                            this._arguments[trigger].push(arguments);
+                        // #M2 — queue mode: push to array so each concurrent caller consumes
+                        // its own buffered result instead of sharing a single scalar slot.
+                        // Before: scalar assignment silently dropped every emit after the first.
+                        if (!this._arguments[trigger]) {
+                            this._arguments[trigger] = [];
+                        }
+                        console.debug('[ MODEL ][ ENTITY ] DISPATCH:PREEMPTIVE_BUFFER ' + trigger);
+                        this._arguments[trigger].push(arguments);
 
-                        })
-                }
+                    })
             }
         }
     }
@@ -813,8 +787,7 @@ function EntitySuper(conn, caller, injected) {
      *
      * Beyond native dispatch it (1) routes a registered trigger with no attached
      * listener through `setListener`, which buffers the emit into `_arguments` for the
-     * next caller (the historical "emit before the listener is ready" idiom, and the
-     * numbered `<trigger>1`, `<trigger>2` loop variants), (2) bridges whitelisted
+     * next caller (the historical "emit before the listener is ready" idiom), (2) bridges whitelisted
      * triggers onto the Inspector event signal (#EVTBUS), and (3) accounts for
      * completion signals per call (#B441):
      *
@@ -827,8 +800,11 @@ function EntitySuper(conn, caller, injected) {
      * - No store, or another trigger's store ⇒ `DISPATCH:NO_CONTEXT` at debug level,
      *   pending or not: the pre-#B440 arrival-order boundary, now visible even when the
      *   completion arrives with nothing pending.
-     * - A numbered variant of the store's own trigger is the documented loop idiom and
-     *   is not a completion: silent.
+     * - A numbered variant of the store's own trigger (`<trigger>1`, `<trigger>2`, from a loop
+     *   or a recursive function) is not a completion: silent.
+     *
+     * A numbered variant is an ordinary event (#B520): it reaches the listeners put on it, it
+     * settles no call, and it registers nothing on the entity.
      *
      * @param {string} type - event name; for a completion, the `<shortName>#<method>` trigger
      * @param {...*} args - forwarded to the listeners
@@ -836,10 +812,12 @@ function EntitySuper(conn, caller, injected) {
      * @example
      * // inside an entity method, once per call:
      * self.emit('user#insert', false, record);
+     * // a step of a loop, for a listener put with user.on('user#insert1', fn):
+     * self.emit('user#insert1', false, step);
      */
     this.emit = function emit(type) {
         // #B441 — completion-signal accounting at EMIT time, for registered triggers only
-        // (numbered loop variants are not in _triggers and are the documented multi-emit idiom).
+        // (numbered variants are not in _triggers: ordinary events, #B520).
         // Both dispatch listeners remove themselves once their queue drains, so a completion of a
         // call that already settled reaches no dispatcher — the emit is the one place every
         // completion passes. A SURPLUS completion (this call's resolver already settled: by an
@@ -858,25 +836,24 @@ function EntitySuper(conn, caller, injected) {
                     }
                 }
             } else if ( _b441St && _b441St.e === type.replace(/[0-9]/g, '') ) {
-                // a numbered variant of this call's own trigger — the documented loop idiom
-                // (`<trigger>1`, `<trigger>2`, …); not a completion, nothing to report
+                // a numbered variant of this call's own trigger (`<trigger>1`, `<trigger>2`, …);
+                // not a completion, nothing to report
             } else {
                 // no call context, or another trigger's — the pre-#B440 pairing boundary, now
                 // reported whether or not anything is pending (#B441 limb b)
                 console.debug('[ MODEL ][ ENTITY ] DISPATCH:NO_CONTEXT ' + type + ' (completion reached the entity outside any call\'s async context: paired by arrival order if a call is pending, otherwise buffered for a following promisify-style call)');
             }
         }
-        // BO Added to handle trigger with increment when `emit occurs whithin a loop or recursive function
+        // A registered trigger that nothing listens to, or whose callback waits outside the queues.
+        // was (#B520), as a first case: self._triggers.indexOf(type) == -1 && self._triggers.indexOf(type.replace(/[0-9]/g, '')) > -1
         if ( !_b441Surplus && (
-            self._triggers && self._triggers.indexOf(type) == -1 && self._triggers.indexOf(type.replace(/[0-9]/g, '')) > -1
-            || self._triggers && self._triggers.indexOf(type) > -1 && typeof(self._callbacks[type]) == 'undefined' && typeof(self._events[type]) == 'undefined'
+            self._triggers && self._triggers.indexOf(type) > -1 && typeof(self._callbacks[type]) == 'undefined' && typeof(self._events[type]) == 'undefined'
             // #M2 — skip DISPATCH:CALLBACK_FLUSH for queue mode (_callbacks is an array);
             // the persistent .on dispatch listener handles routing in that case.
             || self._triggers && self._triggers.indexOf(type) > -1 && typeof(self._callbacks[type]) != 'undefined' && !Array.isArray(self._callbacks[type])
         ) ) {
             setListener(arguments)
         }
-        // EO Added to handle trigger with increment
 
         var er, handler, len, args, i, events, domain;
         var needDomainExit = false;

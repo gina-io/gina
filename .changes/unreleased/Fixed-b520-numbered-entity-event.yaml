@@ -1,0 +1,3 @@
+kind: Fixed
+body: 'An entity method that emits a numbered variant of its trigger from a loop (`user#insert1`, `user#insert2`) no longer throws `apply is not a function` at that line. A numbered variant is an ordinary event now: it reaches the listeners your code put on it, it never answers the caller (only `user#insert` does), and it leaves nothing behind on the entity. Restart the bundles to pick it up (#B520).'
+time: 2026-12-20T00:06:58+01:00
