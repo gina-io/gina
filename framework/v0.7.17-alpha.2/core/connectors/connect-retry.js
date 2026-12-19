@@ -1,7 +1,11 @@
 /**
  * @module connect-retry
  *
- * #B1195 — opens a connector at boot, and dials again while its server is not up yet.
+ * #B1195 — dials a database server again when it cannot be reached: for as long as it
+ * takes to start while the bundle boots (`connectWithRetry`), and for a short time when a
+ * query needs a connection during an outage (`retryAcquire`).
+ *
+ * ── At boot ─────────────────────────────────────────────────────────────────────────
  *
  * Why this exists: the MySQL, PostgreSQL and ScyllaDB connectors dialled their server
  * once, and lib/model.js answers any connector error with `process.exit(1)`. A bundle
@@ -9,9 +13,7 @@
  * scheduled next to its database) was gone by the time the database answered, and
  * nothing brought it back.
  *
- * The model layer (core/model/index.js) is the only caller. It runs at boot, so nothing
- * here sits on a query path: what happens to a query when the network drops later is not
- * this module's concern.
+ * The model layer (core/model/index.js) is the only caller.
  *
  * What it does, per connector type (`POLICY`):
  * - mysql, postgresql, scylladb: dial, pause, dial again, until the server answers, the
@@ -23,6 +25,14 @@
  * The budget is the entry's `readyTimeout`, 50 s by default as for couchbase: the CLI's
  * `bundle:start` ends a boot that is not ready after about 64 s, so the bundle has to
  * report the reason before that.
+ *
+ * ── For a query ─────────────────────────────────────────────────────────────────────
+ *
+ * A MySQL or PostgreSQL query that needs a new connection during an outage used to fail
+ * at once, although nothing had been sent. `retryAcquire` makes the POOL try again.
+ * ⛔ It only ever wraps the method that hands a connection out, and both pools take their
+ * connection through it BEFORE they send. A statement that was sent is therefore never
+ * sent again: its reply may be what was lost, and a write could run twice.
  */
 
 'use strict';
@@ -55,13 +65,60 @@ var POLICY = Object.assign(Object.create(null), {
     mongodb    : { retry: false }
 });
 
+/** How long a query keeps dialling, in ms, when the entry sets no `retryTimeout`. @constant {number} */
+var DEFAULT_RETRY_TIMEOUT = 2000;
+
+/** Pause after a query's first failed dial, in ms; it doubles after each one. @constant {number} */
+var QUERY_FIRST_PAUSE = 50;
+
+/** Longest pause between two dials of a query, in ms. @constant {number} */
+var QUERY_MAX_PAUSE = 500;
+
 /**
- * The errors `pg` reports with no `code` when it did not get a usable connection.
- * lib/connector-error classifies on codes and class names, so it calls them permanent.
+ * What pg-pool answers when every client stayed busy for `connectionTimeout`. The server
+ * is there, so a query does not dial again for it.
  *
  * @constant {RegExp}
  */
-var PG_NO_CONNECTION = /^(timeout exceeded when trying to connect|timeout expired|Connection terminated due to connection timeout|Connection terminated unexpectedly)/;
+var PG_POOL_BUSY = /^timeout exceeded when trying to connect/;
+
+/**
+ * The pools `retryAcquire` knows: the method that hands a connection out, the event the
+ * pool emits when it has opened a new one, and a probe that tells, right after a call,
+ * whether the pool is opening a connection for the caller or makes it wait for a busy one.
+ * Only public members of the drivers are read.
+ *
+ * @constant {Object.<string, {acquire: string, opened: string, watch: function(object): {start: function, isDialing: function}}>}
+ */
+var POOLS = Object.assign(Object.create(null), {
+    mysql: {
+        acquire : 'getConnection',
+        opened  : 'connection',
+        // mysql2 emits `acquire` or `enqueue` before it returns, unless it opens a connection
+        watch   : function(pool) {
+            var served = false;
+            var onServed = function() { served = true; };
+            pool.on('acquire', onServed);
+            pool.on('enqueue', onServed);
+            return {
+                start     : function() { served = false; },
+                isDialing : function() { return !served; }
+            };
+        }
+    },
+    postgresql: {
+        acquire : 'connect',
+        opened  : 'connect',
+        // pg counts a client from the moment it starts to connect
+        watch   : function(pool) {
+            var count = 0;
+            return {
+                start     : function() { count = pool.totalCount; },
+                isDialing : function() { return pool.totalCount > count; }
+            };
+        }
+    }
+});
 
 /**
  * The budget of a boot connection: the entry's `readyTimeout` when it is a positive
@@ -81,12 +138,11 @@ function resolveReadyTimeout(value) {
 }
 
 /**
- * Tells whether a failed dial is worth another one while the bundle boots.
+ * Tells whether a failed dial is worth another one.
  *
- * It follows lib/connector-error, with three differences that hold at boot only:
+ * It follows lib/connector-error, with two differences that hold for a dial only:
  * - `ENOTFOUND` is dialled again: a container network answers it for a server that has
- *   not started yet. Everywhere else it stays a configuration error;
- * - the `pg` connect errors that carry no `code` are dialled again;
+ *   not started yet, or that restarts. Everywhere else it stays a configuration error;
  * - a Cassandra / ScyllaDB `NoHostAvailableError` that holds an `AuthenticationError` is
  *   not, although the classifier calls the wrapper transient: the host answered, and it
  *   refused the credentials.
@@ -96,10 +152,10 @@ function resolveReadyTimeout(value) {
  * @returns {boolean} `true` when the server may simply not be up yet
  *
  * @example
- * isRetryableAtBoot({ code: 'ECONNREFUSED' })           // -> true
- * isRetryableAtBoot({ code: 'ER_ACCESS_DENIED_ERROR' }) // -> false
+ * isRetryable({ code: 'ECONNREFUSED' })           // -> true
+ * isRetryable({ code: 'ER_ACCESS_DENIED_ERROR' }) // -> false
  */
-function isRetryableAtBoot(err) {
+function isRetryable(err) {
     if (!err) return false;
 
     var hosts = err.innerErrors || {};
@@ -107,7 +163,6 @@ function isRetryableAtBoot(err) {
         if (hosts[host] && hosts[host].name === 'AuthenticationError') return false;
     }
     if (err.code === 'ENOTFOUND') return true;
-    if (!err.code && PG_NO_CONNECTION.test(err.message)) return true;
 
     return classify(err).isTransient;
 }
@@ -202,7 +257,7 @@ function connectWithRetry(options, dial, done) {
 
             // The connectors report « Connection failed » with the driver's error as its cause.
             var cause = err.cause || err;
-            if ( !policy.retry || !isRetryableAtBoot(cause) ) {
+            if ( !policy.retry || !isRetryable(cause) ) {
                 fail(err, cause);
                 return;
             }
@@ -225,8 +280,184 @@ function connectWithRetry(options, dial, done) {
     }
 }
 
+/**
+ * How long a query keeps dialling, from the entry's `retryTimeout`.
+ *
+ * A limit the entry sets also cuts the dial in progress: it says how long a caller may
+ * wait. The default does not, because a connection that is slow to open is not an outage,
+ * and the driver has a timeout of its own for it (10 s for mysql2).
+ *
+ * @memberof module:connect-retry
+ * @param {*} value - the entry's `retryTimeout`
+ * @returns {{ms: number, cutsDial: boolean}} `ms` is 0 when the entry turns the retry off
+ *
+ * @example
+ * resolveRetryTimeout(1000)      // -> { ms: 1000, cutsDial: true }
+ * resolveRetryTimeout(0)         // -> { ms: 0,    cutsDial: false }
+ * resolveRetryTimeout(undefined) // -> { ms: 2000, cutsDial: false }
+ */
+function resolveRetryTimeout(value) {
+    if ( typeof(value) != 'number' || !(value >= 0) ) {
+        return { ms: DEFAULT_RETRY_TIMEOUT, cutsDial: false };
+    }
+    return { ms: Math.min(value, MAX_TIMER), cutsDial: value > 0 };
+}
+
+/**
+ * Makes a pool dial again, for a short time, when it cannot open the connection a caller
+ * asks for. Every query of the pool goes through it, and so does a connection that the
+ * application takes by itself for a transaction.
+ *
+ * What it leaves alone:
+ * - a statement that was sent (see the module's note);
+ * - the wait for a busy pool: the time a caller spends in the queue does not count;
+ * - a failure that no retry can fix, which is reported at once.
+ *
+ * When the time is spent, the caller gets the driver's last error, or a transient
+ * `ETIMEDOUT` one when the dial was cut. A connection that opens later goes back to the
+ * pool.
+ *
+ * Call it once per pool, after the boot: the boot has its own retry.
+ *
+ * @memberof module:connect-retry
+ * @param {object}   pool             - a mysql2 or a pg pool; its acquiring method is replaced
+ * @param {object}   options          - what is wrapped, and how
+ * @param {string}   options.type     - `mysql` or `postgresql`; any other type is left alone
+ * @param {string}   options.label    - the start of each log line and error
+ * @param {*}        [options.timeout] - the entry's `retryTimeout` (see `resolveRetryTimeout`)
+ * @param {object}   options.logger   - anything exposing `warn(message)` and `info(message)`
+ * @returns {void}
+ *
+ * @example
+ * retryAcquire(pool, { type: 'mysql', label: '[MysqlConnector][mydb] ', timeout: conf.retryTimeout, logger: console });
+ * pool.execute('SELECT 1', cb); // dials again for up to 2 s when the server refuses
+ */
+function retryAcquire(pool, options) {
+    var kind   = POOLS[options.type];
+    var budget = resolveRetryTimeout(options.timeout);
+    if (!kind || !budget.ms) return;
+
+    var openOne = pool[kind.acquire];
+    var probe   = kind.watch(pool);
+    // One warning per outage, however many queries meet it.
+    var isDown  = false;
+    // The clocks of the callers that wait for a busy pool, started when the server goes down.
+    var queued  = new Set();
+
+    /** @inner @param {string} reason - the first failure of an outage */
+    function goDown(reason) {
+        if (isDown) return;
+        isDown = true;
+        options.logger.warn(options.label + 'the server cannot be reached, each query tries again for up to '
+            + budget.ms + ' ms: ' + reason);
+        queued.forEach(function(startClock) { startClock(); });
+    }
+
+    // Only a connection that was just opened proves it: one that was already there does not.
+    pool.on(kind.opened, function goUp() {
+        if (!isDown) return;
+        isDown = false;
+        options.logger.info(options.label + 'the server can be reached again');
+    });
+
+    /** @inner one caller: `cb(err, connection, …)`, as the driver calls it */
+    function acquire(cb) {
+        var startedAt = null, tries = 0, settled = false, answered = false;
+        var lastErr   = null, pauseId = null, cutId = null;
+
+        /** @inner starts at the first dial; for a caller in the queue, at its first failure or when the server goes down */
+        function startClock() {
+            if (startedAt !== null || settled) return;
+            startedAt = Date.now();
+            if (budget.cutsDial) cutId = setTimeout(onCut, budget.ms);
+        }
+
+        /** @inner */
+        function settle() {
+            settled = true;
+            queued.delete(startClock);
+            clearTimeout(cutId);
+            clearTimeout(pauseId);
+        }
+
+        /** @inner */
+        function onCut() {
+            var err = lastErr || Object.assign(
+                new Error(options.label + 'no connection within ' + budget.ms + ' ms (`retryTimeout`)'),
+                { code: 'ETIMEDOUT' }
+            );
+            settle();
+            goDown(err.message || err.code);
+            cb(err);
+        }
+
+        /** @inner what the pool answers to one attempt */
+        function onAcquired(err, connection) {
+            answered = true;
+            queued.delete(startClock);
+
+            if (settled) {
+                if (!err) connection.release();
+                return;
+            }
+            if (!err) {
+                settle();
+                cb.apply(null, arguments);
+                return;
+            }
+
+            startClock();
+            var left = budget.ms - (Date.now() - startedAt);
+            if ( left <= 0 || !isRetryable(err) || (!err.code && PG_POOL_BUSY.test(err.message)) ) {
+                settle();
+                cb.apply(null, arguments);
+                return;
+            }
+
+            lastErr = err;
+            goDown(err.message || err.code);
+            pauseId = setTimeout(attempt, Math.min(QUERY_FIRST_PAUSE * Math.pow(2, tries - 1), QUERY_MAX_PAUSE, left));
+        }
+
+        /** @inner asks the pool for a connection, and notes whether it opens one or makes the caller wait */
+        function ask() {
+            answered = false;
+            probe.start();
+            openOne.call(pool, onAcquired);
+            if (answered) return;
+
+            if ( isDown || probe.isDialing() ) startClock();
+            else if (startedAt === null) queued.add(startClock);
+        }
+
+        /** @inner one attempt */
+        function attempt() {
+            ++tries;
+            ask();
+        }
+
+        // mysql2 calls the pool's own method again for a caller it takes out of its queue. That is
+        // still the same attempt of the same caller, with the same clock.
+        onAcquired.ask = ask;
+        attempt();
+    }
+
+    pool[kind.acquire] = function(cb) {
+        if ( cb && cb.ask ) return cb.ask();
+        // pg returns a promise when it gets no callback
+        if ( typeof(cb) == 'undefined' && options.type === 'postgresql' ) {
+            return new Promise(function(resolve, reject) {
+                acquire(function(err, client) { if (err) reject(err); else resolve(client); });
+            });
+        }
+        acquire(cb);
+    };
+}
+
 module.exports = {
     connectWithRetry    : connectWithRetry,
-    isRetryableAtBoot   : isRetryableAtBoot,
-    resolveReadyTimeout : resolveReadyTimeout
+    retryAcquire        : retryAcquire,
+    isRetryable         : isRetryable,
+    resolveReadyTimeout : resolveReadyTimeout,
+    resolveRetryTimeout : resolveRetryTimeout
 };

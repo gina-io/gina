@@ -134,6 +134,19 @@ var TRANSIENT_PG_SQLSTATE = {
 };
 
 /**
+ * The errors node-postgres (`pg`, `pg-pool`) reports with NO code when a connection could
+ * not be opened in time or was lost. It is the one place where this module reads a
+ * message: there is nothing else to read. They are matched at the start of a line,
+ * because an entity method puts its source file on a line before the driver's message.
+ *
+ * @constant {Array.<{pattern: RegExp, reason: string}>}
+ */
+var TRANSIENT_PG_MESSAGE = [
+    { pattern: /^Connection terminated unexpectedly/m, reason: 'postgres:connection-terminated' },
+    { pattern: /^(?:Connection terminated due to connection timeout|timeout exceeded when trying to connect|timeout expired)/m, reason: 'postgres:connection-timeout' }
+];
+
+/**
  * Couchbase N1QL `cause.first_error_code` values that are transient.
  *
  * @constant {Object.<number,string>}
@@ -226,6 +239,15 @@ function classify(err) {
             }
             if (code.charAt(0) === '0' && code.charAt(1) === '8') {
                 return { isTransient: true, reason: 'postgres:connection-exception' };
+            }
+        }
+
+        // 3b. pg connection errors that carry no code at all (#B1195)
+        if (typeof code === 'undefined' && typeof err.message === 'string') {
+            for (var m = 0; m < TRANSIENT_PG_MESSAGE.length; m++) {
+                if (TRANSIENT_PG_MESSAGE[m].pattern.test(err.message)) {
+                    return { isTransient: true, reason: TRANSIENT_PG_MESSAGE[m].reason };
+                }
             }
         }
 

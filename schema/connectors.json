@@ -152,6 +152,12 @@
           "description": "MySQL, PostgreSQL, ScyllaDB, MongoDB and Couchbase. Milliseconds to wait for the connector to become ready at boot before it reports the failure and the bundle exits. MySQL, PostgreSQL and ScyllaDB are dialled again within it while the server is not up yet; a failure that no retry can fix (a refused password, an unknown database) is reported at once. Defaults to 50000. A non-positive or non-numeric value falls back to the default. Values at or above the CLI's bundle-start budget (~64s) cannot take effect, because the CLI terminates the bundle first.",
           "default": 50000
         },
+        "retryTimeout": {
+          "type": "number",
+          "minimum": 0,
+          "description": "MySQL and PostgreSQL. Milliseconds during which a query that cannot get a connection tries to open one again, while the server cannot be reached. Nothing has been sent at that point; a statement that was sent is never sent again. When it is set, the query also stops waiting for a connection in progress at that limit. When it is not, the limit is 2000 and a connection in progress is left to the driver's own timeout. 0 turns the retry off. The time spent waiting for a busy pool does not count.",
+          "default": 2000
+        },
         "useScopeAndCollections": {
           "type": "boolean",
           "description": "Couchbase only. Accepted but currently inert — the connector partitions data via _scope/_collection document fields (one bucket, default collection); named-collection KV access is available per call via entity.getConnection(scope, collection). Reserved for a possible future native scope/collection routing mode.",

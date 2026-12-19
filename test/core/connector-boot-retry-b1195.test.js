@@ -118,6 +118,7 @@ global.__b1195dial = function(db, cb) {
 
 var DRIVERS = {
     'mysql2': 'exports.createPool = function(c) { return {\n'
+        + '  on: function() {},\n'
         + '  getConnection: function(cb) { __b1195dial(c.database, function(err) {\n'
         + '    if (err) return cb(err);\n'
         + '    cb(null, { release: function() { __b1195[c.database].released++; } });\n'
@@ -399,7 +400,7 @@ describe('07 - #B1195: connect-retry.js on its own', function() {
         assert.equal(retry.resolveReadyTimeout(3e9), 2147483647);
     });
 
-    it('isRetryableAtBoot: what is dialled again, and what is not', function() {
+    it('isRetryable: what is dialled again, and what is not', function() {
         [   refused(),
             driverError('x', { code: 'ENOTFOUND' }),
             driverError('x', { code: 'ETIMEDOUT' }),
@@ -411,7 +412,7 @@ describe('07 - #B1195: connect-retry.js on its own', function() {
             driverError('Connection terminated unexpectedly'),
             noHost(refused()),
             noHost(driverError('The host 127.0.0.1:9042 did not reply before timeout 12000 ms', { name: 'OperationTimedOutError' }))
-        ].forEach(function(err) { assert.equal(retry.isRetryableAtBoot(err), true, err.code + ' ' + err.message); });
+        ].forEach(function(err) { assert.equal(retry.isRetryable(err), true, err.code + ' ' + err.message); });
 
         [   null,
             undefined,
@@ -422,7 +423,7 @@ describe('07 - #B1195: connect-retry.js on its own', function() {
             driverError('x', { name: 'ResponseError' }),
             driverError('something else'),
             noHost(driverError('x', { name: 'AuthenticationError' }))
-        ].forEach(function(err) { assert.equal(retry.isRetryableAtBoot(err), false, err && (err.code + ' ' + err.message)); });
+        ].forEach(function(err) { assert.equal(retry.isRetryable(err), false, err && (err.code + ' ' + err.message)); });
     });
 
     it('a connector that is not in the policy is dialled once, with the caller\'s own callback and no timer', function(t) {
