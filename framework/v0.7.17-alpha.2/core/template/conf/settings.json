@@ -766,11 +766,9 @@
   // Extended to include the Phase 1.5 helmet-parity plugins (HDR8-12)
   // 2026-05-17 — closes Phase 1.5 + extends the wrapper safe set to 12.
   "securityHeaders": {},
-  "engine.io": {
-    // Reserved Gina infrastructure range: 4100–4199
-    // 4100 = socket server, 4101 = reserved, 4102 = engine.io, 4103–4199 = reserved
-    "port": 4102
-  },
+  // WebSocket push (Isaac engine) has no default here. A bundle turns it on in its own
+  // settings.json with the `ioServer` block; engine.io then runs on the bundle's own port:
+  //   "ioServer": { "integrationMode": "attach" }
   "livereload": {},
   // #I18N1 — runtime config for the i18n primitives. Per-bundle JSON
   // catalogs live at `bundle/locales/<culture>.json` (e.g. en.json,

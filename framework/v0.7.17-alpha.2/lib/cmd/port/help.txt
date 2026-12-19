@@ -10,8 +10,7 @@
 
         4100  Socket server (gina daemon)
         4101  Reserved
-        4102  engine.io internal transport
-        4103–4199  Reserved for future Gina infrastructure
+        4102–4199  Reserved for future Gina infrastructure
 
     The port scanner skips this range automatically.
     See: https://www.rfc-editor.org/rfc/rfc6335.html

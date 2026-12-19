@@ -741,7 +741,7 @@ gina-init                               # Bootstrap ~/.gina/ from env vars (cont
 | --- | --- |
 | 4100 | Reserved — future socket server migration (currently 8124) |
 | 4101 | Reserved (Inspector moved to `/_gina/inspector/` built-in endpoint) |
-| 4102 | engine.io internal transport (moved from 8888, Jupyter conflict) |
+| 4102 | Reserved (engine.io runs on the bundle's own port, through `settings.json > ioServer`) |
 | 4103–4199 | Reserved for future Gina infrastructure |
 
 Bundle HTTP ports are allocated per-project in `~/.gina/ports.json`.
