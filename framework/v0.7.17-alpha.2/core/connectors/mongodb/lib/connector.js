@@ -69,6 +69,7 @@ var settleOnce   = require('./../../settle-once');
  * @param {string}        [conf.replicaSet] - Replica set name
  * @param {object|boolean}[conf.ssl]        - TLS configuration; `true` enables defaults,
  *                                            an object is merged into client options.
+ * @param {number}       [conf.readyTimeout] - Boot budget in ms, read by the model layer (default: 50000)
  */
 function MongodbConnector(conf) {
     var _client = null;
@@ -147,6 +148,9 @@ function MongodbConnector(conf) {
      * handed the `Db` — can reach client-level APIs (sessions, transactions)
      * through the public `getClient()` accessor.
      *
+     * One attempt: the driver itself retries for 30 s. At boot the model layer bounds it
+     * with the entry's `readyTimeout` (core/connectors/connect-retry.js, #B1195).
+     *
      * @param {function} fn - `fn(err, conn)` where `conn` is the mongodb Db instance.
      */
     this.onReady = function(fn) {
@@ -162,7 +166,7 @@ function MongodbConnector(conf) {
             console.debug('[MongodbConnector] connected to: ' + _dbName);
             fn(null, _db);
         }).catch(function(err) {
-            fn(new Error('[MongodbConnector] Connection failed: ' + err.message), null);
+            fn(new Error('[MongodbConnector] Connection failed: ' + (err.message || err.code), { cause: err }), null);
         });
     };
 

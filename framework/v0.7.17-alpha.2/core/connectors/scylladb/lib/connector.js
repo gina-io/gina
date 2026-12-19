@@ -61,6 +61,7 @@ var settleOnce   = require('./../../settle-once');
  * @param {string} [conf.username]            - Authentication username (legacy alias)
  * @param {string} [conf.password]            - Authentication password (legacy alias)
  * @param {object} [conf.ssl]                 - SSL options passed directly to cassandra-driver as sslOptions
+ * @param {number} [conf.readyTimeout]        - Boot budget in ms, retries included, read by the model layer (default: 50000)
  */
 function ScylladbConnector(conf) {
     var _conn = null;
@@ -132,6 +133,10 @@ function ScylladbConnector(conf) {
      * which both verifies cluster connectivity and prepares the topology
      * metadata cache.
      *
+     * One attempt. It may be called again after a failure: at boot the model layer does,
+     * until the entry's `readyTimeout` is spent (core/connectors/connect-retry.js, #B1195).
+     * A failure carries the driver's error as `cause`.
+     *
      * @param {function} fn - `fn(err, conn)` where `conn` is the cassandra Client.
      */
     this.onReady = function(fn) {
@@ -144,7 +149,7 @@ function ScylladbConnector(conf) {
             console.debug('[ScylladbConnector] connected to: ' + _conn._name);
             fn(null, _conn);
         }).catch(function(err) {
-            fn(new Error('[ScylladbConnector] Connection failed: ' + err.message), null);
+            fn(new Error('[ScylladbConnector] Connection failed: ' + (err.message || err.code), { cause: err }), null);
         });
     };
 

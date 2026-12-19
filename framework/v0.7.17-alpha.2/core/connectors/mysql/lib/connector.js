@@ -48,6 +48,7 @@ var inherits     = lib.inherits;
  * @param {string}  [conf.password]         - MySQL password
  * @param {number}  [conf.connectionLimit]  - Pool connection limit (default: 10)
  * @param {object}  [conf.ssl]              - SSL options passed directly to mysql2
+ * @param {number}  [conf.readyTimeout]     - Boot budget in ms, retries included, read by the model layer (default: 50000)
  */
 function MysqlConnector(conf) {
     var _conn = null;
@@ -92,6 +93,10 @@ function MysqlConnector(conf) {
      * Register a one-time ready callback. Async — verifies pool connectivity
      * with a single `getConnection` ping before calling back.
      *
+     * One attempt. It may be called again after a failure: at boot the model layer does,
+     * until the entry's `readyTimeout` is spent (core/connectors/connect-retry.js, #B1195).
+     * A failure carries the driver's error as `cause`.
+     *
      * @param {function} fn - `fn(err, conn)` where `conn` is the mysql2 Pool.
      */
     this.onReady = function(fn) {
@@ -99,7 +104,7 @@ function MysqlConnector(conf) {
 
         _conn.getConnection(function(err, connection) {
             if (err) {
-                fn(new Error('[MysqlConnector] Connection failed: ' + err.message), null);
+                fn(new Error('[MysqlConnector] Connection failed: ' + (err.message || err.code), { cause: err }), null);
                 return;
             }
             connection.release();

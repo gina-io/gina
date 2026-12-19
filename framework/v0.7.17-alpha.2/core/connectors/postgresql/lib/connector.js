@@ -52,6 +52,7 @@ var inherits     = lib.inherits;
  * @param {number}  [conf.idleTimeout]         - Idle connection timeout ms (default: 30000)
  * @param {number}  [conf.connectionTimeout]   - Connection acquire timeout ms (default: 2000)
  * @param {object}  [conf.ssl]                 - SSL options passed directly to pg
+ * @param {number}  [conf.readyTimeout]        - Boot budget in ms, retries included, read by the model layer (default: 50000)
  */
 function PostgresqlConnector(conf) {
     var _conn = null;
@@ -101,6 +102,10 @@ function PostgresqlConnector(conf) {
      * Register a one-time ready callback. Async — verifies pool connectivity
      * with a SELECT 1 ping before calling back.
      *
+     * One attempt. It may be called again after a failure: at boot the model layer does,
+     * until the entry's `readyTimeout` is spent (core/connectors/connect-retry.js, #B1195).
+     * A failure carries the driver's error as `cause`.
+     *
      * @param {function} fn - `fn(err, conn)` where `conn` is the pg Pool.
      */
     this.onReady = function(fn) {
@@ -108,7 +113,7 @@ function PostgresqlConnector(conf) {
 
         _conn.query('SELECT 1', function(err) {
             if (err) {
-                fn(new Error('[PostgresqlConnector] Connection failed: ' + err.message), null);
+                fn(new Error('[PostgresqlConnector] Connection failed: ' + (err.message || err.code), { cause: err }), null);
                 return;
             }
             console.debug('[PostgresqlConnector] connected to: ' + _conn._name);

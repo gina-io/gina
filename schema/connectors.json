@@ -149,7 +149,7 @@
         },
         "readyTimeout": {
           "type": "number",
-          "description": "Couchbase only. Milliseconds to wait for the connector to become ready at boot before it reports the failure and the bundle exits. Defaults to 50000. A non-positive or non-numeric value falls back to the default. Values at or above the CLI's bundle-start budget (~64s) cannot take effect, because the CLI terminates the bundle first.",
+          "description": "MySQL, PostgreSQL, ScyllaDB, MongoDB and Couchbase. Milliseconds to wait for the connector to become ready at boot before it reports the failure and the bundle exits. MySQL, PostgreSQL and ScyllaDB are dialled again within it while the server is not up yet; a failure that no retry can fix (a refused password, an unknown database) is reported at once. Defaults to 50000. A non-positive or non-numeric value falls back to the default. Values at or above the CLI's bundle-start budget (~64s) cannot take effect, because the CLI terminates the bundle first.",
           "default": 50000
         },
         "useScopeAndCollections": {

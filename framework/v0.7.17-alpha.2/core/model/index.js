@@ -20,6 +20,7 @@ var inherits        = lib.inherits;
 var configLib     = new lib.Config();
 var modelUtil       = new lib.Model();
 var Module          = require('module');
+var connectRetry    = require('./../connectors/connect-retry');
 
 //dev     = require(_(corePath + '/dev') ),
 
@@ -188,6 +189,8 @@ function Model(namespace, _config) {
 
     /**
      * Instantiate the connector and open a database connection.
+     * A MySQL, PostgreSQL or ScyllaDB server that is not up yet is dialled again until the
+     * entry's `readyTimeout` is spent (#B1195).
      * Caches the connection result on the connector registry so subsequent
      * calls with the same connector name return immediately.
      *
@@ -199,7 +202,8 @@ function Model(namespace, _config) {
         if ( typeof(self.connectors[_connector]) == 'undefined' ) {
             //console.debug('[MODEL] Need to create connector instance ...');
             self.connectors[_connector] = {};
-            var connector = new Connector( self.getConfig(_connector) );
+            var entry     = self.getConfig(_connector);
+            var connector = new Connector(entry);
 
             // #EVTBUS Slice 2b — bridge a connector's recurring lifecycle 'ready'
             // emit onto the live Inspector event signal. couchbase re-fires 'ready'
@@ -229,12 +233,25 @@ function Model(namespace, _config) {
                 } catch (_evBridgeErr) {}
             });
 
-            connector.onReady( function(err, conn){
-                self.connectors[_connector].err = err;
-                self.connectors[_connector].conn = conn;
+            // #B1195 — a database server that is not up yet is dialled again, within the
+            // entry's `readyTimeout`. Other connector types get the plain `onReady` call.
+            connectRetry.connectWithRetry(
+                {
+                    type    : self.connector,
+                    name    : _connector,
+                    timeout : entry.readyTimeout,
+                    logger  : console
+                },
+                function dial(cb) {
+                    connector.onReady(cb);
+                },
+                function onConnected(err, conn){
+                    self.connectors[_connector].err = err;
+                    self.connectors[_connector].conn = conn;
 
-                callback(err, conn);
-            });
+                    callback(err, conn);
+                }
+            );
 
         } else {
             callback(self.connectors[_connector].err, self.connectors[_connector].conn);
