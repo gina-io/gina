@@ -255,8 +255,83 @@ function createBootLineFilter() {
     return { push: push };
 }
 
+/**
+ * The reader `createStartTextReader()` returns.
+ *
+ * @typedef {object} StartTextReader
+ * @property {function((string|Buffer)): string} push - Reads one chunk of the bundle's
+ *   stdout; returns it as text, `''` while a JSON line is still incomplete
+ */
+
+/**
+ * Creates the reader that gives `start.js` one bundle's output as text (#B532).
+ *
+ * The startup watchdog looks for text in what the bundle writes: an emerg header, the two
+ * lines that say it has mounted and started, its URL. A bundle whose logger renders JSON
+ * (`GINA_LOG_FORMAT=json` on the daemon) writes one object per entry instead: an emerg has no
+ * header there, the URL would run into the rest of the object, and the message is in it
+ * twice (`message`, and `msg` for older collectors), so one line counted for two. Each such
+ * line comes back here in the logger's text form. Anything else passes through as it came.
+ *
+ * @returns {StartTextReader} A reader holding the state of this bundle's output only
+ *
+ * @example
+ *  var reader = require('./inc/boot-lines').createStartTextReader();
+ *  reader.push('{"ts":"2026-12-20T00:10:00.000Z","level":"notice","bundle":"api@shop","message":"Bundle started !","msg":"Bundle started !"}\n');
+ *  // '[2026-12-20T00:10:00.000Z] [notice ][api@shop] Bundle started !\n'
+ */
+function createStartTextReader() {
+    var pending = ''; // the start of a line that may be JSON and whose newline has not arrived yet
+
+    /**
+     * One complete line: a JSON entry in the logger's text form, anything else as it is.
+     *
+     * @inner
+     * @private
+     * @param {string} line - Without its newline
+     * @returns {string}
+     */
+    function toText(line) {
+        if ( line.charAt(0) != '{' ) {
+            return line;
+        }
+        try {
+            var obj = JSON.parse(line);
+            if ( obj && typeof(obj.level) == 'string' && typeof(obj.message) == 'string' ) {
+                return '['+ obj.ts +'] ['+ (obj.level + '       ').slice(0, Math.max(7, obj.level.length)) +']['+ obj.bundle +'] '+ obj.message;
+            }
+        } catch (parseErr) {
+            // not a JSON entry: passed on as it came
+        }
+        return line;
+    }
+
+    /**
+     * Reads one chunk of the bundle's stdout.
+     *
+     * @param {string|Buffer} chunk - As read from the child's stdout
+     * @returns {string} The chunk as text
+     */
+    function push(chunk) {
+        if ( chunk === null || typeof(chunk) == 'undefined' ) {
+            return '';
+        }
+        var lines = (pending + String(chunk)).split('\n'), rest = lines.pop();
+        pending = '';
+        // only an incomplete JSON line waits for its end, and never without bound
+        if ( rest.charAt(0) == '{' && rest.length <= MAX_PENDING ) {
+            pending = rest;
+            rest    = '';
+        }
+        return lines.map(function(line) { return toText(line) + '\n'; }).join('') + rest;
+    }
+
+    return { push: push };
+}
+
 module.exports = {
     createBootLineFilter: createBootLineFilter,
+    createStartTextReader: createStartTextReader,
     FORWARDED_LEVELS    : FORWARDED_LEVELS,
     MAX_PENDING         : MAX_PENDING,
     MAX_ENTRY           : MAX_ENTRY

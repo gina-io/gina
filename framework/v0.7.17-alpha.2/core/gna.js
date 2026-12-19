@@ -87,6 +87,26 @@ var gna         = {
     core    : {},
     os      : {}
 };
+
+// #B532 — the logger settles its output format once, when the `require('./config')` below loads
+// it. The framework daemon takes every GINA_* variable out of its environment and hands them to
+// the bundle in the context argument, which this file copies back further down: too late for the
+// logger, so GINA_LOG_FORMAT had no effect on a bundle started through the daemon.
+// GINA_LOG_STDOUT stays out on purpose: it also turns off the relay that `gina tail` reads, the
+// only way out for a running bundle's lines there (the daemon drops its stdout once it started).
+(function readLogFormat() {
+    var raw = process.argv[2];
+    if ( typeof(process.env.GINA_LOG_FORMAT) != 'undefined' || typeof(raw) != 'string' || raw.charAt(0) !== '{' ) {
+        return;
+    }
+    try {
+        var vars = JSON.parse(raw).envVars;
+        if ( vars && typeof(vars.GINA_LOG_FORMAT) == 'string' ) {
+            process.env.GINA_LOG_FORMAT = vars.GINA_LOG_FORMAT;
+        }
+    } catch (notAContext) { /* reported below, where the context is read */ }
+}());
+
 var Config      = require('./config');
 var config      = null;
 // helpers were previously loaded
@@ -286,6 +306,22 @@ if (process.argv.length >= 3 /**&& /gina$/.test(process.argv[1])*/ ) {
 
             }
             defineDefault(obj)
+        }
+
+        // #B570 — bin/gina-container starts the bundle with the container's environment, and hands
+        // over in the context only the variables it sets itself. getEnvVar() reads `process.gina`,
+        // so it found none of the others (GINA_CULTURE, …). They are read here, and not added to the
+        // context: that is a command-line argument, which `ps` shows, and some of them are secrets.
+        // A variable the context carries keeps its value. Under the daemon there is nothing to find:
+        // it has taken them out of the environment and put them in the context.
+        for (let k in process.env) {
+            if (
+                ( k.substring(0, 5) === 'GINA_' || k.substring(0, 7) === 'VENDOR_' || k.substring(0, 5) === 'USER_' )
+                && ( !process.gina || typeof(process.gina[k.toUpperCase()]) == 'undefined' )
+            ) {
+                evar = process.env[k];
+                setEnvVar(k, ( evar === 'true' ) ? true : ( evar === 'false' ) ? false : evar, true);
+            }
         }
 
 

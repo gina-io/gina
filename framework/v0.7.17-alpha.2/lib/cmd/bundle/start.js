@@ -555,6 +555,8 @@ function Start(opt, cmd) {
                     // backlog, so a line the bundle logs while it boots reaches only a `gina tail`
                     // attached before it: the bundle's warn-and-above boot lines go to this client too.
                     var bootLineFilter = bootLines.createBootLineFilter(), bootLinesShown = false;
+                    // #B532 — the checks below read text; a bundle may log JSON
+                    var startText = bootLines.createStartTextReader();
                     child.stdout.on('data', function(data) {
                         // terminal.log(data);
 
@@ -578,6 +580,9 @@ function Start(opt, cmd) {
                         } catch (bootLinesErr) {
                             terminal.debug('[bundle:start] boot lines not passed on: '+ bootLinesErr.message);
                         }
+
+                        data = startText.push(data);
+                        if (!data) return; // the start of a JSON line: its end is in the next chunk
 
                         // #B851 — the bind failure core/server.js reports (its emerg line) before it
                         // ends the boot: kept to name the outcome.
