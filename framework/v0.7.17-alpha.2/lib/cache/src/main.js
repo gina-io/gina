@@ -31,6 +31,28 @@
  * cache.get('key2');  // resets the 300 s sliding window; hard ceiling stays at 1 h
  */
 
+/**
+ * One cached entry, as `stats()` lists it.
+ *
+ * @typedef {object} CacheStatsEntry
+ * @property {string} key - The cache key.
+ * @property {string} type - `'memory'`, `'fs'`, `'session'` or `'other'`.
+ * @property {boolean} sliding - `true` when each access restarts the `ttl`.
+ * @property {Date|null} createdAt - When the entry was stored.
+ * @property {Date|null} lastAccessedAt - When the entry was last read.
+ * @property {number|null} ttlRemaining - Seconds left on the `ttl`, `null` without one.
+ * @property {number|null} maxAgeRemaining - Seconds left under the `maxAge` ceiling, `null` without one.
+ * @property {string} [variant] - The request variant of an output-cache entry (`host|prefix|culture`), when one was stored.
+ */
+
+/**
+ * The snapshot that `stats()` returns.
+ *
+ * @typedef {object} CacheStats
+ * @property {number} size - Number of entries in the cache.
+ * @property {CacheStatsEntry[]} entries - The entries whose stored value is an object.
+ */
+
 var cache = new Map();
 
 
@@ -70,7 +92,7 @@ function Cache(options) {
      * Attach this instance to an existing shared `Map` (e.g. `serverInstance._cached`).
      * All subsequent reads/writes will operate on that map.
      *
-     * @memberof Cache
+     * @function module:lib/cache~Cache#from
      * @param {Map} initialCache - Pre-existing cache Map to adopt
      * @returns {void}
      */
@@ -80,6 +102,22 @@ function Cache(options) {
         if (typeof initialCache._maxEntries === 'number' && initialCache._maxEntries > 0) {
             maxEntries = initialCache._maxEntries;
         }
+    }
+
+    /**
+     * Evict the least-recently-accessed entry (O(n) scan).
+     * Entries without a `lastAccessedAt` timestamp are treated as oldest and evicted first.
+     * @inner
+     * @private
+     */
+    function evictLRU() {
+        var oldest = null, oldestTime = Infinity;
+        for (const [k, entry] of cache.entries()) {
+            if (!entry.value || !entry.value.lastAccessedAt) { oldest = k; break; }
+            var t = entry.value.lastAccessedAt.getTime();
+            if (t < oldestTime) { oldestTime = t; oldest = k; }
+        }
+        if (oldest !== null) instance['delete'](oldest);
     }
 
     /**
@@ -97,7 +135,7 @@ function Cache(options) {
      * `set()` counts as the first access: `lastAccessedAt` is stamped equal to
      * `createdAt` at write time.
      *
-     * @memberof Cache
+     * @function module:lib/cache~Cache#set
      * @param {string}        key                   - Cache key
      * @param {string|object} value                 - Value to store
      * @param {number}   [value.ttl]                - Seconds: absolute TTL (default) or sliding window (`sliding: true`)
@@ -106,21 +144,6 @@ function Cache(options) {
      * @param {function|null} [cleanupFn=null]      - Called before the entry is evicted or replaced
      * @returns {void}
      */
-    /**
-     * Evict the least-recently-accessed entry (O(n) scan).
-     * Entries without a `lastAccessedAt` timestamp are treated as oldest and evicted first.
-     * @inner
-     */
-    function evictLRU() {
-        var oldest = null, oldestTime = Infinity;
-        for (const [k, entry] of cache.entries()) {
-            if (!entry.value || !entry.value.lastAccessedAt) { oldest = k; break; }
-            var t = entry.value.lastAccessedAt.getTime();
-            if (t < oldestTime) { oldestTime = t; oldest = k; }
-        }
-        if (oldest !== null) instance['delete'](oldest);
-    }
-
     instance['set'] = function(key, value, cleanupFn = null) {
         const existing = cache.get(key);
         // Cancel existing timer and run cleanup before replacing the entry
@@ -205,7 +228,7 @@ function Cache(options) {
      * `maxAge` is set). Returns `undefined` and evicts the entry if either the
      * sliding window or the absolute ceiling has expired.
      *
-     * @memberof Cache
+     * @function module:lib/cache~Cache#get
      * @param {string} key
      * @returns {string|object|undefined} The stored value, or `undefined` on miss or expiry
      */
@@ -262,7 +285,7 @@ function Cache(options) {
     /**
      * Returns `true` when the cache holds an entry for `key`.
      *
-     * @memberof Cache
+     * @function module:lib/cache~Cache#has
      * @param {string} key
      * @returns {boolean}
      */
@@ -278,6 +301,7 @@ function Cache(options) {
      * in step is what bounds `_events`.
      *
      * @inner
+     * @private
      * @param {string} cacheKey
      * @returns {number} rows dropped
      */
@@ -307,6 +331,7 @@ function Cache(options) {
     /**
      * Delete entry by key
      *
+     * @function module:lib/cache~Cache#delete
      * @param {string} key
      *
      * @return {boolean} successStatus (true||false)
@@ -338,6 +363,7 @@ function Cache(options) {
     /**
      * Safely clear entire cache
      *
+     * @function module:lib/cache~Cache#clear
      */
     instance['clear'] = function() {
         for (const [key, entry] of cache.entries()) {
@@ -364,7 +390,7 @@ function Cache(options) {
     /**
      * Returns the number of entries currently in the cache.
      *
-     * @memberof Cache
+     * @function module:lib/cache~Cache#size
      * @returns {number} Entry count
      */
     instance['size'] = function() {
@@ -382,7 +408,7 @@ function Cache(options) {
      * filter, then route each match through `delete(key)` (which clears the timer
      * and runs the cleanup fn).
      *
-     * @memberof Cache
+     * @function module:lib/cache~Cache#keys
      * @returns {string[]} A snapshot of the current cache keys.
      * @example
      * cache.from(serverInstance._cached);
@@ -404,17 +430,8 @@ function Cache(options) {
      * `ttlRemaining` / `maxAgeRemaining` are in seconds (1 decimal place).
      * Both are `null` when no TTL is configured or the value is not an object.
      *
-     * @memberof Cache
-     * @returns {{ size: number, entries: Array<{
-     *   key: string,
-     *   type: 'memory'|'fs'|'session'|'other',
-     *   sliding: boolean,
-     *   createdAt: Date|null,
-     *   lastAccessedAt: Date|null,
-     *   ttlRemaining: number|null,
-     *   maxAgeRemaining: number|null,
-     *   variant?: string
-     * }> }}
+     * @function module:lib/cache~Cache#stats
+     * @returns {CacheStats}
      */
     instance['stats'] = function() {
         var now = Date.now();
@@ -483,6 +500,7 @@ function Cache(options) {
      * Evict every entry registered to `event` and reclaim its registrations.
      *
      * @inner
+     * @private
      * @param {string} event
      * @param {*}      [data] - Accepted for signature compatibility; unused.
      * @returns {number} entries evicted (each key counted once, even when several
@@ -525,7 +543,7 @@ function Cache(options) {
      * Register cache invalidation rules: when any of `cacheEvents` is emitted,
      * the entry at `cacheKey` is automatically deleted.
      *
-     * @memberof Cache
+     * @function module:lib/cache~Cache#setEvents
      * @param {string}   cacheKey    - Key to watch
      * @param {string[]} cacheEvents - Event names that trigger invalidation
      * @param {function} [cb]        - Optional callback after registration
@@ -582,7 +600,7 @@ function Cache(options) {
      * registered key — an entry already gone from L1 (a TTL beat us to it) may still
      * be live in L2 and must be DEL'd there too.
      *
-     * @memberof Cache
+     * @function module:lib/cache~Cache#keysForEvent
      * @param {string} event
      * @returns {string[]} Unique cache keys registered to `event` (empty when none).
      *
@@ -610,7 +628,7 @@ function Cache(options) {
      * Each evicted entry has its cleanup fn run (an `fs` body + sidecar is removed
      * from disk) and its registrations reclaimed.
      *
-     * @memberof Cache
+     * @function module:lib/cache~Cache#invalidateByEvent
      * @param {string} event  - Event name
      * @param {*}      [data] - Accepted for signature compatibility; unused.
      * @returns {number} entries evicted (0 when nothing is registered to `event`)
