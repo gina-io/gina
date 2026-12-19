@@ -10,6 +10,7 @@
 var fs        = require('fs');
 var sqlParser = require('./../sql-parser'); // #SQL1 state-machine comment stripper
 var paramRedact = require('./../param-redact'); // #B350 — bound-value redaction for dev/Inspector sinks
+var firstAnswer = require('./lib/first-answer'); // #B1196 — mysql2 can answer one statement twice
 var lib       = require('./../../../lib') || require.cache[require.resolve('./../../../lib')];
 var inherits  = lib.inherits;
 var console   = lib.logger;
@@ -170,7 +171,7 @@ function Mysql(conn, infos) {
                         + ' FROM INFORMATION_SCHEMA.STATISTICS'
                         + ' WHERE TABLE_SCHEMA = ? ORDER BY TABLE_NAME, INDEX_NAME, SEQ_IN_INDEX',
                         [infos.database],
-                        function(err, rows) {
+                        firstAnswer(function(err, rows) {
                             if (err) return _cb(err, 'mysql', infos.database, _knownIndexes);
                             var map = {};
                             for (var r = 0, rLen = rows.length; r < rLen; r++) {
@@ -203,7 +204,7 @@ function Mysql(conn, infos) {
                             }
                             _liveIntrospected = true;
                             _cb(null, 'mysql', infos.database, _knownIndexes);
-                        }
+                        })
                     );
                 } catch (e) {
                     _cb(e, 'mysql', infos.database, _knownIndexes);
@@ -436,7 +437,7 @@ function Mysql(conn, infos) {
                     return _promise;
                 };
 
-                conn.execute(queryString, args, function(err, results) {
+                conn.execute(queryString, args, firstAnswer(function(err, results) {
                     if (_queryEntry) {
                         _queryEntry.durationMs = Date.now() - _queryEntry._startMs;
                         // _startMs is kept for the Flow tab timeline (#FI)
@@ -454,13 +455,13 @@ function Mysql(conn, infos) {
                     }
                     _internalData = raw;
                     _resolve(raw);
-                });
+                }));
 
                 return _promise;
 
             } else {
                 // Direct callback path (util.promisify or explicit callback)
-                conn.execute(queryString, args, function(err, results) {
+                conn.execute(queryString, args, firstAnswer(function(err, results) {
                     if (_queryEntry) {
                         _queryEntry.durationMs = Date.now() - _queryEntry._startMs;
                     }
@@ -476,7 +477,7 @@ function Mysql(conn, infos) {
                         try { _queryEntry.resultSize = raw ? JSON.stringify(raw).length : 0; } catch(_e) { _queryEntry.resultSize = 0; }
                     }
                     _mainCallback(null, raw);
-                });
+                }));
             }
         };
     };

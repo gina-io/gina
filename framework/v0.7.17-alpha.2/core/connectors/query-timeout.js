@@ -20,6 +20,8 @@
 
 'use strict';
 
+var firstAnswer = require('./mysql/lib/first-answer');
+
 /** Longest delay a timer can hold: above it (or with Infinity), setTimeout fires after 1 ms. @constant {number} */
 var MAX_TIMER = 2147483647;
 
@@ -105,14 +107,7 @@ function limitStatements(pool, options) {
                 var cb   = args[last];
 
                 // mysql2 calls back twice when a connection is lost during the prepare step
-                if ( typeof(cb) == 'function' ) {
-                    var answered = false;
-                    args[last] = function() {
-                        if (answered) return;
-                        answered = true;
-                        return cb.apply(this, arguments);
-                    };
-                }
+                if ( typeof(cb) == 'function' ) args[last] = firstAnswer(cb);
 
                 var command = send.apply(connection, args); // it may throw: no timer is set yet
                 var timerId = setTimeout(giveUp, options.ms, connection);

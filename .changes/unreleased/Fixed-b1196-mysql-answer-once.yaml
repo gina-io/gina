@@ -1,0 +1,3 @@
+kind: Fixed
+body: 'A MySQL entity method called with a callback no longer runs it twice when its connection is lost. `mysql2` prepares a statement before it executes it, and when the connection is lost during that first step it answers both, so the callback received the same error twice and code that renders the error did so twice. The method''s promise was settled once, but its error message named the SQL file twice. The connector now passes on the first answer only. Restart the bundles to pick it up (#B1196).'
+time: 2026-12-19T17:51:52+01:00
