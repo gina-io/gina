@@ -517,8 +517,10 @@ function Connector(dbString) {
             // Deliberately NOT unref'd — were this the only handle holding the
             // event loop, unref would let node exit 0 silently instead of
             // reporting, and onError's retry timer already holds the loop.
+            // #B1198 — setTimeout() holds a signed 32-bit delay: above 2147483647 ms (24.8 days, and
+            // Infinity too) Node sets it to 1 ms, and the deadline ended the boot at once.
             var _readyTimeout = ( typeof(local.options.readyTimeout) == 'number' && local.options.readyTimeout > 0 )
-                ? local.options.readyTimeout
+                ? Math.min(local.options.readyTimeout, 2147483647)
                 : 50000;
 
             if ( !_settled && !_deadlineId ) {

@@ -1,0 +1,3 @@
+kind: Fixed
+body: 'A very large `readyTimeout` on a Couchbase entry no longer ends the boot at once. Above 2147483647 ms (24.8 days) a Node.js timer fires after 1 ms, so the limit meant to be out of reach was the first thing to happen, and the bundle stopped saying that Couchbase did not become ready in time. The value is capped there now, as it is for the other connectors. Restart the bundles to pick it up (#B1198).'
+time: 2026-12-20T00:06:58+01:00
