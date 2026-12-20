@@ -339,9 +339,9 @@ describe('03 - #B207 set() no-ops when the resolved ttl is <= 0', function () {
 
     guardArms('couchbase v4', COUCHBASE['couchbase v4'].setDecl, function (calls) {
         return { prefix: 'p:', ttl: null, client: {
-            upsert: function (sid, sess, opts, cb) { calls.push(['upsert', sid, opts]); cb(null); }
+            upsert: function (sid, sess, opts) { calls.push(['upsert', sid, opts]); return Promise.resolve({}); }
         } };
-    }, false, function (calls) {
+    }, true, function (calls) {
         assert.equal(calls[0][1], 'p:sid');
         assert.equal(calls[0][2].expiry, 3600);
     });

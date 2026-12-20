@@ -56,7 +56,7 @@ function couchbase() {
     function put(k, v, ttl) { db.set(k, { v: v, cas: String(++n), ttl: ttl }); return { cas: String(n) }; }
     function answer(run, cb) {
         var p = new Promise(function (ok) { ok(run()); });
-        if (cb) { p.then(function (r) { cb(null, r); }).catch(function (e) { cb(e, null); }); }
+        if (cb) { p.then(function (r) { cb(null, r); }); p.catch(function (e) { cb(e, null); }); } // as SDK 4.4.4 does: a failed callback-form call also leaves an unhandled rejection
         return p;
     }
     return { c: c, raw: function () { return db.has('sess:s1') ? db.get('sess:s1').v : null; }, ttl: function () { return db.get('sess:s1').ttl; },

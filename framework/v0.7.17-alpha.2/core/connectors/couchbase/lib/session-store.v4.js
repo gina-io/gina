@@ -290,19 +290,24 @@ module.exports = function(session, bundle){
             console.debug('[SessionStore v4] SETEX "' + sid + '" ttl:' + ttl);
             // console.debug('[SessionStore v4] SETEX "' + sid + '" ttl:' + ttl + ' ' + sess);
             debug('[SessionStore v4] SETEX "%s" ttl:%s %s', sid, ttl, sess);
-            // was: this.client.upsert( … ), whatever the session's origin
-            this.client[ isStored ? 'replace' : 'upsert' ](sid, sess, {expiry:ttl}, function(err){
-                if ( isStored && sessionRecord.isNamed(err, 'DocumentNotFoundError') ) {
-                    debug('Session Set skipped: the record is gone');
-                    return fn(null);
+            // was: this.client.upsert( … , function(err){ … }), whatever the session's origin. The promise form:
+            // a callback-form call that fails also leaves an unhandled rejection in SDK 4.4.4 (that release only),
+            // and a record that is gone fails replace() in normal use.
+            this.client[ isStored ? 'replace' : 'upsert' ](sid, sess, {expiry:ttl}).then(
+                function onSet(result) {
+                    sessionRecord.markStored(live);
+                    debug('Session Set complete');
+                    fn(null, result);
+                },
+                function onSetError(err) {
+                    if ( isStored && sessionRecord.isNamed(err, 'DocumentNotFoundError') ) {
+                        debug('Session Set skipped: the record is gone');
+                        return fn(null);
+                    }
+                    console.error('[SessionStore v4] ', (err && (err.stack || err.message)) || err);
+                    fn(err);
                 }
-                err || sessionRecord.markStored(live);
-                err || debug('Session Set complete');
-                if (err) {
-                    console.error('[SessionStore v4] ', err.stack || err.message || err);
-                }
-                fn && fn.apply(this, arguments);
-            });
+            );
             // var err = false, result = null;
             // this.client.upsert(sid, sess, {expiry:ttl})
             //     .then(function onResult(_result){
