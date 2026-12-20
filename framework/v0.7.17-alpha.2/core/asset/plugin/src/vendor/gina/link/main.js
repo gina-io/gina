@@ -13,8 +13,17 @@ define('gina/link', [ 'require', 'lib/domain', 'lib/loading-state', 'lib/merge',
      *
      * Activate binding with: `data-gina-link`
      * Optional, if your a.href is empty or with another value than the targeted action : `data-gina-link-url`
+     * Optional, a time limit of its own for one link, in milliseconds : `data-gina-link-timeout`
      *
      * @param {object} options
+     * @param {number} [options.timeout] - opt-in limit in milliseconds (#B283) on each request of the handler's
+     *        links, its answer's download included; at the limit the request stops and `error` fires with
+     *        `{ status: 408, error: 'Request Timeout' }`. Absent or `0` => no limit. A link's own
+     *        `data-gina-link-timeout` wins, its `0` included.
+     *
+     * @example
+     * new LinkHandler({ timeout: 15000 });
+     * // <a data-gina-link href="/report.pdf" data-gina-link-timeout="60000">Download</a>
      * */
     function Link(options) {
 
@@ -212,6 +221,44 @@ define('gina/link', [ 'require', 'lib/domain', 'lib/loading-state', 'lib/merge',
             );
         }
 
+        /**
+         * resolveLinkTimeout
+         *
+         * #B283 — the time limit of a link's request, in milliseconds. The anchor's own
+         * `data-gina-link-timeout` decides first, then the handler's `timeout` option, else there is no
+         * limit (the default: a limit stops requests that used to run on, so a page opts in). At either
+         * level a finite number >= 0 decides and anything else falls through to the next one, with a
+         * console warning in dev mode, since a limit that is silently ignored looks like one that works.
+         * So a link's `0` means no limit for that link even when the handler sets one. A value above
+         * 2^31 - 1 ms also means no limit, as for a popin's `loadTimeout`.
+         *
+         * @inner
+         * @private
+         * @param {object} $el - the bound anchor
+         * @param {*} [handlerLimit] - the handler's `timeout` option
+         * @returns {number} the limit in milliseconds, or `0` for no limit
+         *
+         * @example
+         * // <a data-gina-link data-gina-link-timeout="60000" href="/report.pdf">
+         * resolveLinkTimeout($el, 15000); // 60000
+         */
+        var resolveLinkTimeout = function($el, handlerLimit) {
+            var own     = $el.getAttribute('data-gina-link-timeout');
+            var limit   = null;
+            if ( own !== null && /^\s*\d+\s*$/.test(own) ) {
+                limit = Number(own);
+            } else if ( typeof(handlerLimit) == 'number' && handlerLimit >= 0 && handlerLimit < Infinity ) {
+                limit = handlerLimit;
+            }
+            var ignored = ( own !== null && !/^\s*\d+\s*$/.test(own) ) ? 'data-gina-link-timeout="'+ own +'"'
+                : ( limit === null && typeof(handlerLimit) != 'undefined' && handlerLimit !== null ) ? 'timeout: '+ handlerLimit
+                : null;
+            if ( ignored && gina.config && gina.config.envIsDev ) {
+                console.warn('[gina/link] `'+ ignored +'` is not a number of milliseconds and is ignored.');
+            }
+            return ( limit > 0 && limit <= 2147483647 ) ? limit : 0;
+        }
+
         var proxyClick = function($childNode, $el, evt) {
 
             addListener(gina, $childNode, 'click', function(e) {
@@ -269,8 +316,9 @@ define('gina/link', [ 'require', 'lib/domain', 'lib/loading-state', 'lib/merge',
          *
          * Side effects: supersedes any request still in flight, arms `data-gina-loading`
          * on the anchor for the duration of this one, and releases it from a `loadend`
-         * listener. An indefinite hang is the single outcome that never releases, because
-         * no `xhr.timeout` is set.
+         * listener. A request that never ends is the single outcome that never releases, and
+         * only without a time limit: with one (#B283, resolveLinkTimeout) it stops there and
+         * `handleXhr`'s `ontimeout` fires `error` with `{ status: 408, error: 'Request Timeout' }`.
          *
          * @param {string} url - URL to request
          * @param {object} [options] - XHR options, merged over the link's own
@@ -477,15 +525,20 @@ define('gina/link', [ 'require', 'lib/domain', 'lib/loading-state', 'lib/merge',
             // function, which runs before this line. Guarding here would strand the
             // trigger it was meant to protect.
             //
-            // Residual: a request that never terminates never fires `loadend`, so an
-            // indefinite hang still strands the trigger. That is #B283 (no `xhr.timeout`
-            // is set, which is also why the `ontimeout` handleXhr installs is dead code)
-            // — a separate, consumer-visible behaviour change, NOT covered here.
+            // Residual: a request that never terminates never fires `loadend`, so without a time
+            // limit an indefinite hang still strands the trigger. #B283: with one, the transport
+            // stops itself there, `handleXhr`'s `ontimeout` reports it and `loadend` follows.
             if ( typeof(xhr.addEventListener) == 'function' ) {
                 loadingState.arm($el);
                 xhr.addEventListener('loadend', function onLinkSettled() {
                     loadingState.disarm($el);
                 });
+            }
+
+            // #B283 — the opt-in time limit; off (0) unless the link or its handler sets one
+            var limit = resolveLinkTimeout($el, options.timeout);
+            if ( limit > 0 ) {
+                xhr.timeout = limit;
             }
 
             // sending

@@ -272,8 +272,42 @@ define('gina/popin', [ 'require', 'lib/domain', 'lib/loading-state', 'lib/merge'
             instance.on         = on;
         }
 
+        /**
+         * isBrowserLinkClick
+         *
+         * #B1182 — whether a click belongs to the browser: Cmd/Ctrl, Shift or Alt is held and the click lands
+         * on a link the browser can open by itself, in a tab or a window, or as a download. Read at every site
+         * that still holds the native click of a popin trigger or of a link in popin content, BEFORE the click
+         * is cancelled. Before, such a click opened the dialog, or loaded the link into the popin, whatever key
+         * was held. A middle click never comes here: it fires `auxclick`.
+         *
+         * The link decides, not the key alone. A `<button>` trigger has nothing to open in a tab, and neither
+         * has an `<a>` whose `href` is empty, `#` or a `javascript:` URL, so those keep their popin action. An
+         * `<a>` marked disabled is not left to the browser either: a disabled control does nothing.
+         *
+         * @inner
+         * @param {MouseEvent} event - the native click
+         * @returns {boolean} true when the click must be left to the browser
+         *
+         * @example
+         * if ( isBrowserLinkClick(event) ) { return; } // the browser opens its tab
+         */
+        function isBrowserLinkClick(event) {
+            if ( !event || !(event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) ) {
+                return false;
+            }
+            var $a = ( event.target && typeof(event.target.closest) == 'function' ) ? event.target.closest('a[href]') : null;
+            if ( !$a || /^\s*(#?\s*$|javascript:)/i.test($a.getAttribute('href')) ) {
+                return false;
+            }
+            var disabled = $a.getAttribute('disabled');
+            return ( disabled != null && disabled != 'false' || $a.getAttribute('aria-disabled') == 'true' ) ? false : true;
+        }
+
         var proxyClick = function($childNode, $el, evt) {
             addListener(gina, $childNode, 'click', function(e) {
+                // #B1182 — left to the browser: the document proxy lets it through as well
+                if ( isBrowserLinkClick(e) ) { return; }
                 cancelEvent(e);
 
                 triggerEvent(gina, $el, evt);
@@ -1634,6 +1668,10 @@ define('gina/popin', [ 'require', 'lib/domain', 'lib/loading-state', 'lib/merge'
                 ) {
                     return;
                 }
+                // #B1182 — a Cmd/Ctrl, Shift or Alt click on a link is the browser's
+                if ( isBrowserLinkClick(event) ) {
+                    return;
+                }
                 cancelEvent(event);
                 openFromTrigger($trigger);
             });
@@ -1840,7 +1878,8 @@ define('gina/popin', [ 'require', 'lib/domain', 'lib/loading-state', 'lib/merge'
                     triggerEvent(gina, event.target, _evt, event.detail);
                 }
 
-                if ( /^popin\.click\./.test(event.target.id) ) {
+                // #B1182 — except a Cmd/Ctrl, Shift or Alt click on a link, which is the browser's
+                if ( /^popin\.click\./.test(event.target.id) && !isBrowserLinkClick(event) ) {
                     cancelEvent(event);
                     //console.log('popin.click !! ', event.target);
                     var _evt = event.target.id;
@@ -1933,6 +1972,13 @@ define('gina/popin', [ 'require', 'lib/domain', 'lib/loading-state', 'lib/merge'
                 });
 
                 addListener(gina, $element, 'click', function(event) {
+                    // #B1182: a Cmd/Ctrl, Shift or Alt click on a link is left to the browser, which opens its tab
+                    // or window, or downloads it. A close element keeps closing the popin whatever key is held.
+                    if ( type != 'close' && isBrowserLinkClick(event) ) {
+                        // left to the browser, as below
+                        event.stopPropagation();
+                        return;
+                    }
                     // #B1016, #B1018: a link carrying `download`, or whose URL has a scheme other than
                     // http(s) (`mailto:`, `tel:`, `javascript:`), is left to the browser, which saves the
                     // file or hands the URL to its handler. Before, its click was cancelled below and the
@@ -2363,6 +2409,12 @@ define('gina/popin', [ 'require', 'lib/domain', 'lib/loading-state', 'lib/merge'
                         // listener's `preventDefault()` kept the browser from following it (a `target`, a
                         // `download`, a fragment) and its flag stayed set with nothing loading.
                         if ( /^false$/i.test(linkEvent.currentTarget.getAttribute('data-gina-popin-is-link')) ) {
+                            return;
+                        }
+                        // #B1182: a Cmd/Ctrl, Shift or Alt click is left to the browser (register() lets it
+                        // through): nothing loads into the popin, so no redirect starts, and the `href` is not
+                        // given the inherited data of its form below.
+                        if ( isBrowserLinkClick(linkEvent) ) {
                             return;
                         }
                         // #B1016, #B1018: a link carrying `download`, or whose URL has a scheme other than

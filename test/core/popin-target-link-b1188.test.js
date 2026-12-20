@@ -82,7 +82,9 @@ var HAS_TARGET = function (e) {
 };
 var REG_OPEN       = 'addListener(gina, $element, \'click\', function(event) {';
 // register(): the #B1016 / #B1018 return, then the target return
-var REG_TO_BROWSER = REG_OPEN + ' if ( type == \'link\' && ( event.currentTarget.getAttribute(\'download\') != null || ' + SCHEME('event') + ' ) && ' + ENABLED('event') + ' ) { event.stopPropagation(); return; }';
+// #B1182: register()'s return for a Cmd/Ctrl, Shift or Alt click on a link, ahead of the others
+var REG_KEYS    = 'if ( type != \'close\' && isBrowserLinkClick(event) ) { event.stopPropagation(); return; }';
+var REG_TO_BROWSER = REG_OPEN + ' ' + REG_KEYS + ' if ( type == \'link\' && ( event.currentTarget.getAttribute(\'download\') != null || ' + SCHEME('event') + ' ) && ' + ENABLED('event') + ' ) { event.stopPropagation(); return; }';
 var REG_TARGET     = 'if ( type == \'link\' && ' + HAS_TARGET('event') + ' && ' + ENABLED('event') + ' ) { event.stopPropagation(); return; }';
 // the link's own listener in the bind loop: the download / scheme return, then the target return, then preventDefault()
 var OWN_OPEN       = 'addListener(gina, $link[i], \'click\', function(linkEvent) {';
@@ -164,7 +166,7 @@ describe('#B1188 02 - the built bundles carry the change', function () {
     // …||…disabled…)&&(ub.currentTarget.getAttribute('target')==null||…==''||…disabled…)){ub.preventDefault();…
     var MIN_OWN_TARGET = shape('||' + M_DISABLED + ')&&(' + M_NO_TARGET + '||' + M_DISABLED + ')){«e».preventDefault();');
     // a control in the pre-fix and the fixed bytes: the link's own listener tests `data-gina-popin-is-link` first
-    var MIN_OWN_CTL    = shape('\'click\',function(«e»){if(!/^false$/i.test(«e».currentTarget.getAttribute(\'data-gina-popin-is-link\'))&&(');
+    var MIN_OWN_CTL    = shape('\'click\',function(«e»){if(!/^false$/i.test(«e».currentTarget.getAttribute(\'data-gina-popin-is-link\'))&&!«b»(«e»)&&(');
 
     it('control: gina.js carries register()\'s #B1016 / #B1018 return and the link\'s own listener once; gina.min.js the link\'s own listener once', function () {
         assertControls(distCode);

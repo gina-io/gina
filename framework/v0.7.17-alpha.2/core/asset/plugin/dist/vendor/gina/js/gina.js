@@ -12530,8 +12530,17 @@ define('gina/link', [ 'require', 'lib/domain', 'lib/loading-state', 'lib/merge',
      *
      * Activate binding with: `data-gina-link`
      * Optional, if your a.href is empty or with another value than the targeted action : `data-gina-link-url`
+     * Optional, a time limit of its own for one link, in milliseconds : `data-gina-link-timeout`
      *
      * @param {object} options
+     * @param {number} [options.timeout] - opt-in limit in milliseconds (#B283) on each request of the handler's
+     *        links, its answer's download included; at the limit the request stops and `error` fires with
+     *        `{ status: 408, error: 'Request Timeout' }`. Absent or `0` => no limit. A link's own
+     *        `data-gina-link-timeout` wins, its `0` included.
+     *
+     * @example
+     * new LinkHandler({ timeout: 15000 });
+     * // <a data-gina-link href="/report.pdf" data-gina-link-timeout="60000">Download</a>
      * */
     function Link(options) {
 
@@ -12729,6 +12738,44 @@ define('gina/link', [ 'require', 'lib/domain', 'lib/loading-state', 'lib/merge',
             );
         }
 
+        /**
+         * resolveLinkTimeout
+         *
+         * #B283 — the time limit of a link's request, in milliseconds. The anchor's own
+         * `data-gina-link-timeout` decides first, then the handler's `timeout` option, else there is no
+         * limit (the default: a limit stops requests that used to run on, so a page opts in). At either
+         * level a finite number >= 0 decides and anything else falls through to the next one, with a
+         * console warning in dev mode, since a limit that is silently ignored looks like one that works.
+         * So a link's `0` means no limit for that link even when the handler sets one. A value above
+         * 2^31 - 1 ms also means no limit, as for a popin's `loadTimeout`.
+         *
+         * @inner
+         * @private
+         * @param {object} $el - the bound anchor
+         * @param {*} [handlerLimit] - the handler's `timeout` option
+         * @returns {number} the limit in milliseconds, or `0` for no limit
+         *
+         * @example
+         * // <a data-gina-link data-gina-link-timeout="60000" href="/report.pdf">
+         * resolveLinkTimeout($el, 15000); // 60000
+         */
+        var resolveLinkTimeout = function($el, handlerLimit) {
+            var own     = $el.getAttribute('data-gina-link-timeout');
+            var limit   = null;
+            if ( own !== null && /^\s*\d+\s*$/.test(own) ) {
+                limit = Number(own);
+            } else if ( typeof(handlerLimit) == 'number' && handlerLimit >= 0 && handlerLimit < Infinity ) {
+                limit = handlerLimit;
+            }
+            var ignored = ( own !== null && !/^\s*\d+\s*$/.test(own) ) ? 'data-gina-link-timeout="'+ own +'"'
+                : ( limit === null && typeof(handlerLimit) != 'undefined' && handlerLimit !== null ) ? 'timeout: '+ handlerLimit
+                : null;
+            if ( ignored && gina.config && gina.config.envIsDev ) {
+                console.warn('[gina/link] `'+ ignored +'` is not a number of milliseconds and is ignored.');
+            }
+            return ( limit > 0 && limit <= 2147483647 ) ? limit : 0;
+        }
+
         var proxyClick = function($childNode, $el, evt) {
 
             addListener(gina, $childNode, 'click', function(e) {
@@ -12786,8 +12833,9 @@ define('gina/link', [ 'require', 'lib/domain', 'lib/loading-state', 'lib/merge',
          *
          * Side effects: supersedes any request still in flight, arms `data-gina-loading`
          * on the anchor for the duration of this one, and releases it from a `loadend`
-         * listener. An indefinite hang is the single outcome that never releases, because
-         * no `xhr.timeout` is set.
+         * listener. A request that never ends is the single outcome that never releases, and
+         * only without a time limit: with one (#B283, resolveLinkTimeout) it stops there and
+         * `handleXhr`'s `ontimeout` fires `error` with `{ status: 408, error: 'Request Timeout' }`.
          *
          * @param {string} url - URL to request
          * @param {object} [options] - XHR options, merged over the link's own
@@ -12994,15 +13042,20 @@ define('gina/link', [ 'require', 'lib/domain', 'lib/loading-state', 'lib/merge',
             // function, which runs before this line. Guarding here would strand the
             // trigger it was meant to protect.
             //
-            // Residual: a request that never terminates never fires `loadend`, so an
-            // indefinite hang still strands the trigger. That is #B283 (no `xhr.timeout`
-            // is set, which is also why the `ontimeout` handleXhr installs is dead code)
-            // — a separate, consumer-visible behaviour change, NOT covered here.
+            // Residual: a request that never terminates never fires `loadend`, so without a time
+            // limit an indefinite hang still strands the trigger. #B283: with one, the transport
+            // stops itself there, `handleXhr`'s `ontimeout` reports it and `loadend` follows.
             if ( typeof(xhr.addEventListener) == 'function' ) {
                 loadingState.arm($el);
                 xhr.addEventListener('loadend', function onLinkSettled() {
                     loadingState.disarm($el);
                 });
+            }
+
+            // #B283 — the opt-in time limit; off (0) unless the link or its handler sets one
+            var limit = resolveLinkTimeout($el, options.timeout);
+            if ( limit > 0 ) {
+                xhr.timeout = limit;
             }
 
             // sending
@@ -29214,8 +29267,42 @@ define('gina/popin', [ 'require', 'lib/domain', 'lib/loading-state', 'lib/merge'
             instance.on         = on;
         }
 
+        /**
+         * isBrowserLinkClick
+         *
+         * #B1182 — whether a click belongs to the browser: Cmd/Ctrl, Shift or Alt is held and the click lands
+         * on a link the browser can open by itself, in a tab or a window, or as a download. Read at every site
+         * that still holds the native click of a popin trigger or of a link in popin content, BEFORE the click
+         * is cancelled. Before, such a click opened the dialog, or loaded the link into the popin, whatever key
+         * was held. A middle click never comes here: it fires `auxclick`.
+         *
+         * The link decides, not the key alone. A `<button>` trigger has nothing to open in a tab, and neither
+         * has an `<a>` whose `href` is empty, `#` or a `javascript:` URL, so those keep their popin action. An
+         * `<a>` marked disabled is not left to the browser either: a disabled control does nothing.
+         *
+         * @inner
+         * @param {MouseEvent} event - the native click
+         * @returns {boolean} true when the click must be left to the browser
+         *
+         * @example
+         * if ( isBrowserLinkClick(event) ) { return; } // the browser opens its tab
+         */
+        function isBrowserLinkClick(event) {
+            if ( !event || !(event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) ) {
+                return false;
+            }
+            var $a = ( event.target && typeof(event.target.closest) == 'function' ) ? event.target.closest('a[href]') : null;
+            if ( !$a || /^\s*(#?\s*$|javascript:)/i.test($a.getAttribute('href')) ) {
+                return false;
+            }
+            var disabled = $a.getAttribute('disabled');
+            return ( disabled != null && disabled != 'false' || $a.getAttribute('aria-disabled') == 'true' ) ? false : true;
+        }
+
         var proxyClick = function($childNode, $el, evt) {
             addListener(gina, $childNode, 'click', function(e) {
+                // #B1182 — left to the browser: the document proxy lets it through as well
+                if ( isBrowserLinkClick(e) ) { return; }
                 cancelEvent(e);
 
                 triggerEvent(gina, $el, evt);
@@ -30576,6 +30663,10 @@ define('gina/popin', [ 'require', 'lib/domain', 'lib/loading-state', 'lib/merge'
                 ) {
                     return;
                 }
+                // #B1182 — a Cmd/Ctrl, Shift or Alt click on a link is the browser's
+                if ( isBrowserLinkClick(event) ) {
+                    return;
+                }
                 cancelEvent(event);
                 openFromTrigger($trigger);
             });
@@ -30782,7 +30873,8 @@ define('gina/popin', [ 'require', 'lib/domain', 'lib/loading-state', 'lib/merge'
                     triggerEvent(gina, event.target, _evt, event.detail);
                 }
 
-                if ( /^popin\.click\./.test(event.target.id) ) {
+                // #B1182 — except a Cmd/Ctrl, Shift or Alt click on a link, which is the browser's
+                if ( /^popin\.click\./.test(event.target.id) && !isBrowserLinkClick(event) ) {
                     cancelEvent(event);
                     //console.log('popin.click !! ', event.target);
                     var _evt = event.target.id;
@@ -30875,6 +30967,13 @@ define('gina/popin', [ 'require', 'lib/domain', 'lib/loading-state', 'lib/merge'
                 });
 
                 addListener(gina, $element, 'click', function(event) {
+                    // #B1182: a Cmd/Ctrl, Shift or Alt click on a link is left to the browser, which opens its tab
+                    // or window, or downloads it. A close element keeps closing the popin whatever key is held.
+                    if ( type != 'close' && isBrowserLinkClick(event) ) {
+                        // left to the browser, as below
+                        event.stopPropagation();
+                        return;
+                    }
                     // #B1016, #B1018: a link carrying `download`, or whose URL has a scheme other than
                     // http(s) (`mailto:`, `tel:`, `javascript:`), is left to the browser, which saves the
                     // file or hands the URL to its handler. Before, its click was cancelled below and the
@@ -31305,6 +31404,12 @@ define('gina/popin', [ 'require', 'lib/domain', 'lib/loading-state', 'lib/merge'
                         // listener's `preventDefault()` kept the browser from following it (a `target`, a
                         // `download`, a fragment) and its flag stayed set with nothing loading.
                         if ( /^false$/i.test(linkEvent.currentTarget.getAttribute('data-gina-popin-is-link')) ) {
+                            return;
+                        }
+                        // #B1182: a Cmd/Ctrl, Shift or Alt click is left to the browser (register() lets it
+                        // through): nothing loads into the popin, so no redirect starts, and the `href` is not
+                        // given the inherited data of its form below.
+                        if ( isBrowserLinkClick(linkEvent) ) {
                             return;
                         }
                         // #B1016, #B1018: a link carrying `download`, or whose URL has a scheme other than
