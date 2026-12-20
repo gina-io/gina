@@ -1073,6 +1073,11 @@ isBundleMounted(projects, bundlesPath, getContext('bundle'), function onBundleMo
 
                         _watcher.register('__hot_controllers__', conf.bundlePath + '/controllers');
                         _watcher.on('__hot_controllers__', function() { _hotDirty.action = true; });
+                        // #B642 — a controller saved by renaming a new file over the old one reaches
+                        // the directory as `rename`; the two files above need no twin, since lib/watcher
+                        // tells a `change` entry when its file is replaced
+                        _watcher.register('__hot_controllers_rename__', conf.bundlePath + '/controllers', { event: 'rename' });
+                        _watcher.on('__hot_controllers_rename__', function() { _hotDirty.action = true; });
 
                         // #P49 — the fast lane's handler modules: lib/lane reloads them on
                         // the next lane request once this flag is set. One watch per
