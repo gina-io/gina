@@ -19,6 +19,7 @@ var fs     = require('fs');
 
 var FW = require('../fw');
 var SETTLE_ONCE = require(path.join(FW, 'core/connectors/settle-once.js')); // #B432 — the guard the extracted store bytes now call
+var SESSION_RECORD = require(path.join(FW, 'core/connectors/session-record.js')); // #B1204 — what the extracted store bytes read the record with
 var STORE_V3 = path.join(FW, 'core/connectors/couchbase/lib/session-store.v3.js');
 var STORE_V4 = path.join(FW, 'core/connectors/couchbase/lib/session-store.v4.js');
 
@@ -413,9 +414,9 @@ function extractMethod(src, decl) {
     // #B432 — the extracted method bytes now wrap `fn` through the shared guard,
     // so the harness scope must carry it (the real export, not a stand-in: the
     // guard IS part of the shipped behaviour under test).
-    return new Function('oneDay', 'noop', 'debug', 'settleOnce',
+    return new Function('oneDay', 'noop', 'debug', 'settleOnce', 'sessionRecord',
         'return (' + src.slice(fnStart, end) + ');'
-    )(86400, function () {}, function () {}, SETTLE_ONCE);
+    )(86400, function () {}, function () {}, SETTLE_ONCE, SESSION_RECORD);
 }
 
 /**
@@ -423,21 +424,25 @@ function extractMethod(src, decl) {
  * `this.ttl` and `this.client` only.
  *
  * @param   {number|null} ttl - the value `this.ttl` resolves to.
- * @returns {object}            store stand-in; `_upserts` records every write.
+ * @returns {object}            store stand-in holding one record; `_writes` records every write.
  * @inner
  */
 function makeStore(ttl) {
-    var upserts = [];
+    var writes = [];
     return {
         prefix   : 'sess:',
         ttl      : ttl,
         client   : {
-            upsert: function (sid, sess, opts) {
-                upserts.push({ sid: sid, sess: sess, opts: opts });
-                return Promise.resolve({ cas: '1' });
+            // #B1205 — touch() reads the record, then replaces it if it is unchanged
+            get: function () {
+                return Promise.resolve({ value: JSON.stringify({ cookie: {}, lastModified: 'stored' }), cas: '1' });
+            },
+            replace: function (sid, sess, opts) {
+                writes.push({ sid: sid, sess: sess, opts: opts });
+                return Promise.resolve({ cas: '2' });
             }
         },
-        _upserts : upserts
+        _writes  : writes
     };
 }
 
@@ -483,10 +488,10 @@ var ISO_UTC = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
             ;
 
             touch.call(store, 'abc', sess, function () {
-                assert.equal(store._upserts.length, 1, 'exactly one write per touch');
-                assert.deepEqual(store._upserts[0].opts, { expiry: 3600 },
+                assert.equal(store._writes.length, 1, 'exactly one write per touch');
+                assert.deepEqual(store._writes[0].opts, { expiry: 3600, cas: '1' },
                     'expiry must be refreshed unconditionally — this is why the stamp must be too');
-                assert.equal(store._upserts[0].sid, 'sess:abc', 'prefix must be applied to the key');
+                assert.equal(store._writes[0].sid, 'sess:abc', 'prefix must be applied to the key');
                 done();
             });
         });
@@ -523,7 +528,7 @@ var ISO_UTC = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
             ;
 
             touch.call(store, 'abc', sess, function () {
-                var written = JSON.parse(store._upserts[0].sess);
+                var written = JSON.parse(store._writes[0].sess);
                 assert.equal(written.lastModified, sess.lastModified,
                     'the persisted payload must carry the refreshed stamp, not the stale one');
                 done();

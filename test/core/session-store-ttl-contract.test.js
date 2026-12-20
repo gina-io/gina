@@ -41,6 +41,7 @@ var fs     = require('fs');
 
 var FW = require('../fw');
 var SETTLE_ONCE = require(path.join(FW, 'core/connectors/settle-once.js')); // #B432 — the guard the extracted store bytes now call
+var SESSION_RECORD = require(path.join(FW, 'core/connectors/session-record.js')); // #B1204 — what the extracted store bytes read the record with
 
 var STORES = {
     redis    : { file: path.join(FW, 'core/connectors/redis/lib/session-store.js'),    setDecl: 'RedisStore.prototype.set = ' },
@@ -139,7 +140,7 @@ function extractMethod(src, declPrefix) {
  */
 function compile(fnSrc) {
     // #B432 — the extracted bytes wrap `fn` through the shared guard; inject it.
-    return new Function('oneDay', 'debug', 'settleOnce', 'return (' + fnSrc + ');')(ONE_DAY, noop, SETTLE_ONCE);
+    return new Function('oneDay', 'debug', 'settleOnce', 'sessionRecord', 'return (' + fnSrc + ');')(ONE_DAY, noop, SETTLE_ONCE, SESSION_RECORD);
 }
 
 /**
@@ -368,13 +369,14 @@ describe('04 - #B207 couchbase touch() no-ops when the resolved ttl is <= 0', fu
             assert.ok(!('lastModified' in sess), 'no stamp on the guard path');
         });
 
-        it(name + ': positive control — 1h maxAge re-upserts with expiry 3600 and re-stamps', async function () {
+        it(name + ': positive control — 1h maxAge re-writes the record with expiry 3600 and re-stamps', async function () {
             var m = extractMethod(SRC[name], COUCHBASE[name].touchDecl);
             var calls = [];
             var sess  = { cookie: { maxAge: 3600000 } };
             var doneArgs = null;
             compile(m.fnSrc).call({ prefix: 'p:', ttl: null, client: {
-                upsert: function (sid, s, opts) { calls.push(['upsert', sid, opts]); return Promise.resolve({}); }
+                get: function () { return Promise.resolve({ value: '{"cookie":{}}', cas: '1' }); }, // #B1205
+                replace: function (sid, s, opts) { calls.push(['replace', sid, opts]); return Promise.resolve({}); }
             } }, 'sid', sess, function (err) { doneArgs = [err]; });
             await tick();
             assert.ok(doneArgs, 'the touch() callback was never invoked');

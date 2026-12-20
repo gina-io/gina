@@ -9,6 +9,7 @@ var console         = lib.logger;
 // wraps `fn` at entry, so a callback that THROWS can no longer be re-invoked
 // by that method's own error path (see core/connectors/settle-once.js).
 var settleOnce      = require('./../../settle-once');
+var sessionRecord   = require('./../../session-record'); // #B1204
 var helpers         = lib.helpers;
 var dateFormat      = helpers.dateFormat;
 
@@ -124,6 +125,9 @@ module.exports = function(session, bundle){
 
     CouchbaseStore.prototype.__proto__ = Store.prototype;
 
+    // #B1204 — set() tells a session loaded from here from a new one
+    sessionRecord.track(CouchbaseStore, Store);
+
     /**
      * Attempt to fetch session by the given `sid`.
      *
@@ -238,6 +242,10 @@ module.exports = function(session, bundle){
      * Stamps `sess.lastModified` (ISO 8601, UTC) when `ttl > 0`, matching the
      * redis / sqlite / mongodb / scylladb session stores.
      *
+     * A new session creates its record; one loaded from the store only replaces
+     * it, and the write is skipped, without an error, when the record is gone
+     * (#B1204).
+     *
      * @param {String} sid
      * @param {Session} sess
      * @param {Function} fn
@@ -275,12 +283,20 @@ module.exports = function(session, bundle){
                 sess.lastModified = new Date().toISOString();
             }
 
+            // #B1204 — a session loaded from here is replaced, never created: its record may be gone by now
+            var live = sess, isStored = sessionRecord.isStored(sess);
             sess = JSON.stringify(sess);
 
             console.debug('[SessionStore v4] SETEX "' + sid + '" ttl:' + ttl);
             // console.debug('[SessionStore v4] SETEX "' + sid + '" ttl:' + ttl + ' ' + sess);
             debug('[SessionStore v4] SETEX "%s" ttl:%s %s', sid, ttl, sess);
-            this.client.upsert(sid, sess, {expiry:ttl}, function(err){
+            // was: this.client.upsert( … ), whatever the session's origin
+            this.client[ isStored ? 'replace' : 'upsert' ](sid, sess, {expiry:ttl}, function(err){
+                if ( isStored && sessionRecord.isNamed(err, 'DocumentNotFoundError') ) {
+                    debug('Session Set skipped: the record is gone');
+                    return fn(null);
+                }
+                err || sessionRecord.markStored(live);
                 err || debug('Session Set complete');
                 if (err) {
                     console.error('[SessionStore v4] ', err.stack || err.message || err);
@@ -372,11 +388,15 @@ module.exports = function(session, bundle){
      * Refresh the time-to-live for the session with the given `sid`.
      *
      * Also re-stamps `sess.lastModified` (ISO 8601, UTC) whenever `ttl > 0`.
-     * The stamp is unconditional by design: the `upsert` extends the document's
+     * The stamp is unconditional by design: the write extends the document's
      * expiry on every call, and the client-side session countdown derives its
      * origin from that stamp, so it must track every extension (#B165). A
      * resolved ttl <= 0 is a no-op — never extend with a non-positive
      * expiry (#B207).
+     *
+     * Two operations: the record is read, then replaced only if nothing changed
+     * it meanwhile (CAS), so what another request saved is kept (#B1205) and a
+     * removed record is not created again (#B1204).
      *
      * @param {String} sid
      * @param {Session} sess
@@ -405,7 +425,7 @@ module.exports = function(session, bundle){
         // #B165 — an idle-check used to gate this stamp. It compared an elapsed
         // value in MILLISECONDS against `ttl` in SECONDS, so it fired ~1000x too
         // eagerly (86.4s idle on the 86400s default). Correcting only the units
-        // would have been worse: the `upsert` below refreshes expiry on EVERY
+        // would have been worse: the write below refreshes expiry on EVERY
         // touch, so `lastModified` must track every extension. Gating it on `ttl`
         // seconds idle would freeze the stamp at the first `set()`, and the
         // client-side countdown (`expiresAt = lastModified + maxAge`, see
@@ -416,8 +436,23 @@ module.exports = function(session, bundle){
             sess.lastModified = new Date().toISOString();
         }
 
-        sess = JSON.stringify(sess);
-        this.client.upsert(sid, sess, {expiry:ttl})
+        // #B1205 — the record as it is NOW is extended, with this request's cookie and stamp. This wrote the
+        // request's whole copy, as old as the request, over what another request had saved meanwhile, and
+        // created the record again when it had been removed (#B1204). A record that is gone has nothing to
+        // extend, and one that changed since the read was extended by that write.
+        // was: this.client.upsert(sid, JSON.stringify(sess), {expiry:ttl})
+        var store = this;
+        this.client.get(sid)
+            .then(function onRead(doc) {
+                var record = sessionRecord.refresh(doc && doc.value, sess, sess.lastModified);
+                return ( record === null ) ? null : store.client.replace(sid, record, {expiry: ttl, cas: doc.cas});
+            })
+            .catch(function onStale(err) {
+                if ( sessionRecord.isNamed(err, 'DocumentNotFoundError') || sessionRecord.isNamed(err, 'CasMismatchError') ) {
+                    return null;
+                }
+                throw err;
+            })
             // CB-BUG-4 fix: .then(fn.apply(this,arguments)) passed the MutationResult
             // (the Promise resolved value) as fn's first argument, which express-session
             // interpreted as an error and called defer(next, MutationResult). This caused

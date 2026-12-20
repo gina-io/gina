@@ -14,6 +14,7 @@ var console = lib.logger;
 // wraps `fn` at entry, so a callback that THROWS can no longer be re-invoked
 // by that method's own error path (see core/connectors/settle-once.js).
 var settleOnce = require('./../../settle-once');
+var sessionRecord = require('./../../session-record'); // #B1204
 
 /**
  * One day in seconds — default TTL when cookie.maxAge is absent.
@@ -160,6 +161,7 @@ module.exports = function(session, bundle) {
         // Prepare reusable statements once — avoids re-parsing SQL on every request.
         this._stmtGet     = this.db.prepare('SELECT data FROM sessions WHERE sid = ? AND expires > ?');
         this._stmtUpsert  = this.db.prepare('INSERT OR REPLACE INTO sessions (sid, data, expires) VALUES (?, ?, ?)');
+        this._stmtReplace = this.db.prepare('UPDATE sessions SET data = ?, expires = ? WHERE sid = ?'); // #B1204
         this._stmtDel     = this.db.prepare('DELETE FROM sessions WHERE sid = ?');
         this._stmtTouch   = this.db.prepare('UPDATE sessions SET expires = ? WHERE sid = ?');
         this._stmtCleanup = this.db.prepare('DELETE FROM sessions WHERE expires <= ?');
@@ -181,6 +183,9 @@ module.exports = function(session, bundle) {
      * Inherit from express-session Store.
      */
     SqliteStore.prototype.__proto__ = Store.prototype;
+
+    // #B1204 — set() tells a session loaded from here from a new one
+    sessionRecord.track(SqliteStore, Store);
 
     /**
      * Remove all expired sessions from the database.
@@ -231,6 +236,9 @@ module.exports = function(session, bundle) {
      * Commit the given `sess` object associated with `sid`.
      * Upserts the row and sets the expiry timestamp.
      *
+     * A session loaded from the store only replaces its record: when the record is
+     * gone, the write is skipped, without an error (#B1204).
+     *
      * @param {string}   sid  - Session ID (without prefix).
      * @param {object}   sess - Session data.
      * @param {function} fn   - Callback `fn(err)`.
@@ -264,7 +272,13 @@ module.exports = function(session, bundle) {
 
         console.debug('[SqliteStore] SET "' + key + '" expires:' + expires);
         try {
-            this._stmtUpsert.run(key, data, expires);
+            // #B1204 — a session loaded from here is replaced, never created: its row may be gone by now
+            if ( sessionRecord.isStored(sess) ) {
+                this._stmtReplace.run(data, expires, key);
+            } else {
+                this._stmtUpsert.run(key, data, expires);
+                sessionRecord.markStored(sess);
+            }
             fn();
         } catch(err) {
             fn(err);

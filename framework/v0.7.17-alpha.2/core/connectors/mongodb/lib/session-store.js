@@ -14,6 +14,7 @@ var console = lib.logger;
 // wraps `fn` at entry, so a callback that THROWS can no longer be re-invoked
 // by that method's own error path (see core/connectors/settle-once.js).
 var settleOnce = require('./../../settle-once');
+var sessionRecord = require('./../../session-record'); // #B1204
 
 /**
  * One day in seconds — default TTL when cookie.maxAge is absent.
@@ -207,6 +208,9 @@ module.exports = function(session, bundle) {
 
     MongodbStore.prototype.__proto__ = Store.prototype;
 
+    // #B1204 — set() tells a session loaded from here from a new one
+    sessionRecord.track(MongodbStore, Store);
+
     /**
      * Lazily create the TTL index on `expiresAt` the first time `set()` is
      * called. `createIndex` is idempotent in MongoDB when name + spec match,
@@ -280,6 +284,9 @@ module.exports = function(session, bundle) {
      * replaced atomically. Lazily creates the TTL index on the first call
      * (idempotent thereafter).
      *
+     * A session loaded from the store only replaces its record: when the record is
+     * gone, the write is skipped, without an error (#B1204).
+     *
      * @param {string}   sid  - Session ID.
      * @param {object}   sess - Session data.
      * @param {function} fn   - Callback `fn(err)`.
@@ -310,6 +317,8 @@ module.exports = function(session, bundle) {
 
         var store     = this;
         var expiresAt = new Date(Date.now() + ~~ttl * 1000);
+        // #B1204 — a session loaded from here is replaced, never created: its record may be gone by now
+        var isStored  = sessionRecord.isStored(sess);
         console.debug('[MongodbStore] SET ' + sid + ' ttl:' + ttl);
 
         this._ensureTTL(function(ttlErr) {
@@ -317,16 +326,20 @@ module.exports = function(session, bundle) {
             store._coll.replaceOne(
                 { _id: sid },
                 { _id: sid, sess: data, expiresAt: expiresAt },
-                { upsert: true }
-            ).then(function() { fn && fn(null); })
+                isStored ? { upsert: false } : { upsert: true }
+            ).then(function() {
+                sessionRecord.markStored(sess);
+                fn && fn(null);
+            })
              .catch(function(err) { fn && fn(err); });
         });
     };
 
     /**
-     * Refresh the TTL for an existing session by updating `expiresAt`
-     * and rewriting `sess`. Mirrors the ScyllaDB `touch()` shape (rewrites
-     * data alongside the TTL extension).
+     * Refresh the TTL for an existing session: updates `expiresAt`, and `sess`
+     * with the request's cookie. The record is read first and written only if
+     * nothing changed it meanwhile, so what another request saved is kept
+     * (#B1205); one that changed was extended by that write.
      *
      * @param {string}   sid  - Session ID.
      * @param {object}   sess - Session data.
@@ -339,22 +352,21 @@ module.exports = function(session, bundle) {
         var ttl    = this.ttl || ('number' === typeof maxAge ? maxAge / 1000 | 0 : oneDay);
         if (ttl <= 0) return fn(null);
 
-        var data;
-        try {
-            data = JSON.stringify(sess);
-        } catch(err) {
-            return fn(err);
-        }
-
         var store     = this;
         var expiresAt = new Date(Date.now() + ~~ttl * 1000);
 
         this._ensureTTL(function(ttlErr) {
             if (ttlErr) return fn && fn(ttlErr);
-            store._coll.updateOne(
-                { _id: sid },
-                { $set: { sess: data, expiresAt: expiresAt } }
-            ).then(function() { fn && fn(null); })
+            // #B1205 — the record as it is NOW: this wrote the request's whole copy, as old as the request
+            // was: store._coll.updateOne({ _id: sid }, { $set: { sess: JSON.stringify(sess), expiresAt: expiresAt } })
+            store._coll.findOne({ _id: sid }).then(function(doc) {
+                var data = sessionRecord.refresh(doc && doc.sess, sess);
+                if (data === null) return null;
+                return store._coll.updateOne(
+                    { _id: sid, sess: doc.sess },
+                    { $set: { sess: data, expiresAt: expiresAt } }
+                );
+            }).then(function() { fn && fn(null); })
              .catch(function(err) { fn && fn(err); });
         });
     };

@@ -14,6 +14,7 @@ var console = lib.logger;
 // wraps `fn` at entry, so a callback that THROWS can no longer be re-invoked
 // by that method's own error path (see core/connectors/settle-once.js).
 var settleOnce = require('./../../settle-once');
+var sessionRecord = require('./../../session-record'); // #B1204
 
 /**
  * One day in seconds — default TTL when cookie.maxAge is absent.
@@ -199,6 +200,9 @@ module.exports = function(session, bundle) {
 
     ScylladbStore.prototype.__proto__ = Store.prototype;
 
+    // #B1204 — set() tells a session loaded from here from a new one
+    sessionRecord.track(ScylladbStore, Store);
+
     /**
      * Fetch session by the given `sid`.
      *
@@ -229,6 +233,12 @@ module.exports = function(session, bundle) {
     /**
      * Commit the given `sess` object associated with `sid`.
      * Issues `INSERT … USING TTL <ttl>` for atomic write + expiry.
+     *
+     * A session loaded from the store only replaces its row: when the row is gone,
+     * the write is skipped, without an error (#B1204). A CQL write creates an absent
+     * row, so the row is read first. A removal between that read and the write is not
+     * seen: closing it takes a lightweight transaction on every write of the table,
+     * `destroy()` included.
      *
      * @param {string}   sid  - Session ID.
      * @param {object}   sess - Session data.
@@ -262,7 +272,16 @@ module.exports = function(session, bundle) {
         console.debug('[ScylladbStore] SET ' + sid + ' ttl:' + ttl);
         var query = 'INSERT INTO ' + this.table + ' (sid, sess) VALUES (?, ?) USING TTL ?';
 
-        this.client.execute(query, [sid, data, ~~ttl], { prepare: true })
+        // #B1204 — was: this.client.execute(query, [sid, data, ~~ttl], { prepare: true })
+        var store    = this;
+        var isStored = sessionRecord.isStored(sess);
+        var read     = 'SELECT sess FROM ' + this.table + ' WHERE sid = ?';
+        ( isStored ? this.client.execute(read, [sid], { prepare: true }) : Promise.resolve(null) )
+            .then(function(found) {
+                if ( isStored && !( found && found.rows && found.rows.length ) ) return null;
+                return store.client.execute(query, [sid, data, ~~ttl], { prepare: true })
+                    .then(function() { sessionRecord.markStored(sess); });
+            })
             .then(function() { fn && fn(null); })
             .catch(function(err) { fn && fn(err); });
     };
@@ -270,7 +289,10 @@ module.exports = function(session, bundle) {
     /**
      * Refresh the TTL for an existing session. CQL has no equivalent to
      * Redis EXPIRE — extending TTL requires a write. We use UPDATE … USING
-     * TTL <ttl> SET sess = ? to keep the data fresh in the same call.
+     * TTL <ttl> SET sess = ?, on the row as just read, with the request's cookie:
+     * what another request saved is kept (#B1205), and a row that is gone is not
+     * created again (#B1204; `UPDATE` creates an absent row). Same limit as `set()`
+     * between the read and the write.
      *
      * @param {string}   sid  - Session ID.
      * @param {object}   sess - Session data (re-written with the new TTL).
@@ -283,15 +305,16 @@ module.exports = function(session, bundle) {
         var ttl    = this.ttl || ('number' === typeof maxAge ? maxAge / 1000 | 0 : oneDay);
         if (ttl <= 0) return fn(null);
 
-        var data;
-        try {
-            data = JSON.stringify(sess);
-        } catch(err) {
-            return fn(err);
-        }
-
+        var store = this;
+        var read  = 'SELECT sess FROM ' + this.table + ' WHERE sid = ?';
         var query = 'UPDATE ' + this.table + ' USING TTL ? SET sess = ? WHERE sid = ?';
-        this.client.execute(query, [~~ttl, data, sid], { prepare: true })
+        // was: this.client.execute(query, [~~ttl, JSON.stringify(sess), sid], { prepare: true })
+        this.client.execute(read, [sid], { prepare: true })
+            .then(function(found) {
+                var row  = ( found && found.rows && found.rows.length ) ? found.rows[0] : null;
+                var data = sessionRecord.refresh(row && row.sess, sess);
+                return ( data === null ) ? null : store.client.execute(query, [~~ttl, data, sid], { prepare: true });
+            })
             .then(function() { fn && fn(null); })
             .catch(function(err) { fn && fn(err); });
     };

@@ -14,6 +14,7 @@ var console = lib.logger;
 // wraps `fn` at entry, so a callback that THROWS can no longer be re-invoked
 // by that method's own error path (see core/connectors/settle-once.js).
 var settleOnce = require('./../../settle-once');
+var sessionRecord = require('./../../session-record'); // #B1204
 
 /**
  * One day in seconds — default TTL when cookie.maxAge is absent.
@@ -162,6 +163,9 @@ module.exports = function(session, bundle) {
      */
     RedisStore.prototype.__proto__ = Store.prototype;
 
+    // #B1204 — set() tells a session loaded from here from a new one
+    sessionRecord.track(RedisStore, Store);
+
     /**
      * Fetch session by the given `sid`.
      *
@@ -191,6 +195,9 @@ module.exports = function(session, bundle) {
      * Commit the given `sess` object associated with `sid`.
      * Always SETEX — a resolved ttl <= 0 is a no-op, never an expiry-less
      * SET (#B207).
+     *
+     * A session loaded from the store only replaces its record: when the record is
+     * gone, the write is skipped, without an error (#B1204).
      *
      * @param {string}   sid  - Session ID.
      * @param {object}   sess - Session data.
@@ -225,6 +232,18 @@ module.exports = function(session, bundle) {
 
         console.debug('[RedisStore] SETEX "' + key + '" ttl:' + ttl);
 
+        // #B1204 — a session loaded from here is replaced, never created: its key may be gone by now.
+        // XX writes only while the key exists.
+        if ( sessionRecord.isStored(sess) ) {
+            this.client.set(key, data, 'EX', ~~ttl, 'XX', fn);
+            return;
+        }
+
+        var settle = fn;
+        fn = function onCreated(err) {
+            err || sessionRecord.markStored(sess);
+            settle.apply(this, arguments);
+        };
         this.client.setex(key, ~~ttl, data, fn);
     };
 
