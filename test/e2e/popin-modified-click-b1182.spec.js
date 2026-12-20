@@ -12,7 +12,8 @@
  *
  * On every engine an arm reads the click itself (`defaultPrevented`, read once its dispatch is over) and
  * the dialogs; what the browser then opens is asserted on Chromium, where Cmd/Ctrl opens a tab, Shift a
- * window and Alt saves the link.
+ * window and Alt saves the link. WebKit on Linux follows an Alt click in the page itself, as a plain link:
+ * the page that held the click is gone then, and its new URL is the proof that gina left the click alone.
  *
  * Red-first: B1182_PREFIX_BUNDLE=<a pre-#B1182 gina.min.js> serves those bytes to every arm. The « left to
  * the browser » arms then fail; the CONTROL arms pass on both bundles.
@@ -72,8 +73,9 @@ async function scene(page, context) {
 }
 
 const openDialogs = (page) => page.locator('dialog[open]').count();
-/** Whether gina cancelled the last click, read in a new task, once its dispatch is over. */
-const cancelled = (page) => page.evaluate(() => new Promise((r) => setTimeout(() => r(window.__click.defaultPrevented), 0)));
+/** Whether gina cancelled the last click, read in a new task, once its dispatch is over; `null` when the page was replaced. */
+const cancelled = (page) => page.evaluate(() => new Promise((r) => setTimeout(() => r(window.__click ? window.__click.defaultPrevented : null), 0)))
+    .catch((e) => { if (/context was destroyed|navigation/i.test(e.message)) { return null; } throw e; });
 
 /** Clicks `selector` with `key` held and expects the browser, and the browser only, to act on `url`. */
 async function expectBrowser(page, context, browserName, selector, key, url) {
@@ -82,14 +84,16 @@ async function expectBrowser(page, context, browserName, selector, key, url) {
         : key === 'Alt' ? page.waitForEvent('download', { timeout: 5000 }).catch(() => null)
         : context.waitForEvent('page', { timeout: 5000 }).catch(() => null);
     await page.locator(selector).click({ modifiers: [key] });
-    expect(await cancelled(page), 'gina must leave the click alone').toBe(false);
+    const stopped = await cancelled(page);
+    if (stopped === null && key === 'Alt') { await page.waitForURL(url); }
+    else { expect(stopped, 'gina must leave the click alone').toBe(false); }
     if (acted) {
         const got = await acted;
         expect(got, 'the browser must open a tab or a window, or save the link').not.toBeNull();
         if (key !== 'Alt') { await got.waitForURL(url); }
         else { expect(got.url()).toMatch(url); }
     }
-    expect(await openDialogs(page), 'no dialog opens').toBe(before);
+    await expect(page.locator('dialog[open]'), 'no dialog opens').toHaveCount(before);
 }
 
 const TRIGGERS = [

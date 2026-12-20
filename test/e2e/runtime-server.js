@@ -114,6 +114,7 @@
  *                                         (#B1095; the spec builds its pages through /x76-page)
  *   GET /link-gate                     -> fixtures/link-disabled-gate.html (#B310
  *                                         link disabled-gate harness; same sink)
+ *   GET /link/hold                     -> accepted, never answered (#B283: the link time limit)
  *   GET /link/stall                    -> a file answer whose body stops halfway and never ends
  *                                         (#B283: the link time limit covers the download)
  *   GET /link-shared                   -> fixtures/link-same-url.html (#B287
@@ -1010,6 +1011,11 @@ const server = http.createServer(function (req, res) {
         }
         if (url === '/link/sink') {
             return send(res, 200, 'application/json; charset=utf-8', '{"ok":true}');
+        }
+        // #B283 — no answer at all; the client ends it. A real request, not one held by page.route:
+        // WebKit fires no `timeout` event for those, with or without gina.
+        if (url === '/link/hold') {
+            return;
         }
         // #B283 — the headers and part of the body, then nothing; the client ends it.
         if (url === '/link/stall') {

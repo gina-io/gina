@@ -12,6 +12,9 @@
  * then fail (no event ever comes); 03, 04, 06 and 07 pass on both bundles: a link's `0`, the default, an
  * answer in time and a replaced request.
  *
+ * The request that never ends goes to the server's /link/hold, which accepts it and never answers: WebKit
+ * fires no `timeout` event for a request held by page.route, with or without gina.
+ *
  * Run: GINA_E2E_PORT=3283 npx playwright test test/e2e/link-timeout-b283.spec.js
  */
 const fs = require('fs');
@@ -33,7 +36,6 @@ async function scene(page, attrs, options) {
     if (PREFIX) {
         await page.route('**/js/gina.min.js', (r) => r.fulfill({ status: 200, contentType: 'application/javascript; charset=utf-8', body: PREFIX }));
     }
-    await page.route('**/hold', () => { /* never answered */ });
     // the page comes from the server itself: a routed document may not read a loopback answer (runtime-server.js, /x76-page)
     const html = '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>link limit</title><link rel="icon" href="data:,">'
         + '<script src="/js/gina.onload.js"></script><script src="/js/gina.min.js"></script><script>' + KICKER + '</script></head><body>'
@@ -74,26 +76,26 @@ async function expectTimedOut(page) {
 test.describe('#B283 the time limit of a link request', () => {
 
     test('01 - the handler\'s `timeout` stops a request that never answers', async ({ page }) => {
-        await scene(page, 'href="/hold"', { timeout: LIMIT });
+        await scene(page, 'href="/link/hold"', { timeout: LIMIT });
         await page.click('#held');
         await expectTimedOut(page);
     });
 
     test('02 - `data-gina-link-timeout` does it for one link, without a handler limit, and wins over one', async ({ page }) => {
-        await scene(page, 'href="/hold" data-gina-link-timeout="' + LIMIT + '"', { timeout: 60000 });
+        await scene(page, 'href="/link/hold" data-gina-link-timeout="' + LIMIT + '"', { timeout: 60000 });
         await page.click('#held');
         await expectTimedOut(page);
     });
 
     test('03 - a link\'s `0` means no limit for it, whatever the handler says', async ({ page }) => {
-        await scene(page, 'href="/hold" data-gina-link-timeout="0"', { timeout: LIMIT });
+        await scene(page, 'href="/link/hold" data-gina-link-timeout="0"', { timeout: LIMIT });
         await page.click('#held');
         await page.waitForTimeout(LIMIT * 2); // an absence needs the time in which the limit would have fired
         expect(await read(page)).toEqual({ events: [], callback: [], loading: 'true' });
     });
 
     test('04 - CONTROL: without a limit nothing changes, the request is left to run', async ({ page }) => {
-        await scene(page, 'href="/hold"', {});
+        await scene(page, 'href="/link/hold"', {});
         await page.click('#held');
         await page.waitForTimeout(LIMIT * 2);
         expect(await read(page)).toEqual({ events: [], callback: [], loading: 'true' });
@@ -119,7 +121,7 @@ test.describe('#B283 the time limit of a link request', () => {
     });
 
     test('07 - CONTROL: a request replaced by another click fires nothing at its limit', async ({ page }) => {
-        await scene(page, 'href="/hold"', { timeout: LIMIT });
+        await scene(page, 'href="/link/hold"', { timeout: LIMIT });
         await page.click('#held');
         await page.click('#other');
         await firstEvent(page);
