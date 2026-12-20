@@ -1,0 +1,3 @@
+kind: Fixed
+body: 'In dev mode, the browser can restore a page from its back/forward cache again. The Inspector bar kept a message channel open on every dev page, and the next page of the same tab posts on that channel, so the browser dropped the page it had kept and Back always loaded it anew: a page''s behaviour after such a restore could not be tested in dev mode. The bar now closes its channel when the page is left, and opens it again, with the page''s own data for a bound Inspector, when the page is restored. Pages outside dev mode do not carry the bar. Rebuild each bundle to pick it up (#B1202).'
+time: 2026-12-20T12:07:17+01:00
