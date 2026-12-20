@@ -22,11 +22,6 @@
         }
     } catch (e) { _ginaTabId = null; }
     var _ginaBC = null;
-    try {
-        if (_ginaTabId && typeof BroadcastChannel !== 'undefined') {
-            _ginaBC = new BroadcastChannel('gina-inspector-' + _ginaTabId);
-        }
-    } catch (e) { _ginaBC = null; }
     function _ginaPublish() {
         if (!_ginaBC) return;
         // #B231 — advertise this tab's channel id so a ?ch=-less embedded
@@ -37,13 +32,32 @@
         try { localStorage.setItem('__gina_last_tab_ch', _ginaTabId); } catch (e) {}
         try { _ginaBC.postMessage({ type: 'data', payload: window.__ginaData }); } catch (e) {}
     }
-    // A freshly-opened Inspector posts {type:'request'} (BroadcastChannel does
-    // not replay past messages) — reply with the current payload.
-    if (_ginaBC) {
-        _ginaBC.onmessage = function (ev) {
-            if (ev && ev.data && ev.data.type === 'request') _ginaPublish();
-        };
+    function _ginaOpenChannel() {
+        try {
+            if (_ginaTabId && typeof BroadcastChannel !== 'undefined') {
+                _ginaBC = new BroadcastChannel('gina-inspector-' + _ginaTabId);
+            }
+        } catch (e) { _ginaBC = null; }
+        // A freshly-opened Inspector posts {type:'request'} (BroadcastChannel does
+        // not replay past messages) — reply with the current payload.
+        if (_ginaBC) {
+            _ginaBC.onmessage = function (ev) {
+                if (ev && ev.data && ev.data.type === 'request') _ginaPublish();
+            };
+        }
     }
+    _ginaOpenChannel();
+    // #B1202 — a page the browser keeps for Back (its back/forward cache) is dropped
+    // when a message reaches a channel it holds open, and the tab's next page posts on
+    // this very channel: no dev page was ever restored. The channel is closed while the
+    // page is away; a page that comes back opens it again and publishes its own data,
+    // since a bound Inspector shows the other page's by then.
+    window.addEventListener('pagehide', function () {
+        if (_ginaBC) { _ginaBC.close(); _ginaBC = null; }
+    });
+    window.addEventListener('pageshow', function (ev) {
+        if (ev.persisted && !_ginaBC) { _ginaOpenChannel(); _ginaPublish(); }
+    });
 
     var env     = d.user.environment || {};
     var data    = d.user.data        || {};
