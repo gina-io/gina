@@ -29,6 +29,39 @@ var console     = null;
  * @module gina/lib/cmd/bundle/start
  */
 /**
+ * Explain why a bundle has no port for the environment it is started in, or
+ * return `null` when it has one (#B652).
+ *
+ * `gina env:add <env>` without `@<project>` registers the environment on every
+ * project and gives no bundle a port (documented in the CLI reference); the
+ * port read that follows threw a TypeError on the missing level instead.
+ *
+ * @inner
+ * @private
+ * @param {object} portsReverseData - `~/.gina/ports.reverse.json`, as the command read it
+ * @param {string} bundle - the bundle name
+ * @param {string} projectName - the project name
+ * @param {string} env - the environment the bundle starts in
+ * @param {string} protocol - the bundle's protocol, e.g. `http/1.1`
+ * @param {string} scheme - the bundle's scheme, e.g. `http`
+ * @returns {string|null} the message for the terminal, or `null`
+ *
+ * @example
+ * noPortMessage({ 'demo@shop': { dev: { 'http/1.1': { http: 3100 } } } }, 'demo', 'shop', 'qa', 'http/1.1', 'http');
+ * // 'Bundle [ demo ] has no port for the environment [ qa ] inside `@shop` …'
+ */
+function noPortMessage(portsReverseData, bundle, projectName, env, protocol, scheme) {
+    var byEnv = ( portsReverseData && typeof(portsReverseData) == 'object' ) ? portsReverseData[bundle + '@' + projectName] : null;
+    var byProtocol = ( byEnv && Object.prototype.hasOwnProperty.call(byEnv, env) ) ? byEnv[env] : null;
+    var byScheme = ( byProtocol && Object.prototype.hasOwnProperty.call(byProtocol, protocol) ) ? byProtocol[protocol] : null;
+    if ( byScheme && Object.prototype.hasOwnProperty.call(byScheme, scheme) && byScheme[scheme] != null ) {
+        return null;
+    }
+    return 'Bundle [ '+ bundle +' ] has no port for the environment [ '+ env +' ] inside `@'+ projectName +'` ('+ protocol +', '+ scheme +').'
+        + '\nRun `gina env:add '+ env +' @'+ projectName +'` to give the bundles of `@'+ projectName +'` their ports in it.';
+}
+
+/**
  * Starts a given bundle or all bundles in a project.
  *
  * Usage:
@@ -362,6 +395,17 @@ function Start(opt, cmd) {
         // terminal.debug('protocol -> ', protocol);
         var scheme = self.bundlesByProject[self.projectName][bundle].def_scheme;
         // terminal.debug('scheme -> ', scheme);
+        // #B652 — an environment registered without `@<project>` has no port for this bundle:
+        // say what to run, instead of the TypeError the read below threw
+        msg = noPortMessage(self.portsReverseData, bundle, self.projectName, env, protocol, scheme);
+        if ( msg ) {
+            terminal.error(msg);
+            opt.msg = msg;
+            if ( isBulkStart && Array.isArray(opt.notStarted) ) {
+                opt.notStarted.push(bundle + '@' + self.projectName);
+            }
+            return end(opt, cmd, isBulkStart, bundleIndex, true)
+        }
         var bundlePort = self.portsReverseData[bundle + '@' + self.projectName][env][protocol][scheme];
         // terminal.debug('port -> ', bundlePort);
 

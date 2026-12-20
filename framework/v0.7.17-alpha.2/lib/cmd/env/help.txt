@@ -14,6 +14,12 @@
 
     An environment applies to every bundle of the project.
 
+    Without `@<project_name>`, the environment is registered for every project,
+    but no bundle gets ports for it yet: run the command above for each project
+    whose bundles should run in it.
+
+    $ gina env:add <env_name>
+
     An environment name is made of letters, digits, `_`, `.` and `-`, and starts
     with a lowercase letter, a digit, `_` or `.`. `.`, `..`, `global` (the name of
     the overlay that applies to every environment) and the name of a property
