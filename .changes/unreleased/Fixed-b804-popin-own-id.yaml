@@ -1,0 +1,3 @@
+kind: Fixed
+body: 'An element with an `id` of its own now works in popin content as one without. A `gina-popin-close` element with an `id` closed the popin on its first open only: from the second open on, a click on it did nothing. A link with an `id` closed the popin and loaded nothing; it now loads its page into the popin, with the same rules for `target`, `download`, another site and a held key, and one without an `href` does nothing until it is given one. If you relied on a link with an `id` to close a popin, give it the `gina-popin-close` class. The popin plugin is in the browser bundle: rebuild each bundle to pick it up (#B804, #B1011).'
+time: 2026-12-20T11:53:18+01:00
