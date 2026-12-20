@@ -30,6 +30,16 @@
 var storedSessions = new WeakSet();
 
 /**
+ * The cookie lifetime (`originalMaxAge`) each loaded session object had when it
+ * was loaded (#B1207). Weak, like `storedSessions`.
+ *
+ * @inner
+ * @private
+ * @type {WeakMap<object, (number|null|undefined)>}
+ */
+var loadedLifetimes = new WeakMap();
+
+/**
  * Record that a session object has a record in the store.
  *
  * @memberof module:session-record
@@ -84,8 +94,43 @@ function track(StoreClass, Store) {
     StoreClass.prototype.createSession = function(req, sess) {
         var loaded = Store.prototype.createSession.call(this, req, sess);
         markStored(loaded);
+        if ( loaded && typeof(loaded) == 'object' ) { // #B1207
+            loadedLifetimes.set(loaded, lifetimeOf(loaded));
+        }
         return loaded;
     };
+}
+
+/**
+ * Read a session's cookie lifetime, in milliseconds: `null` for a cookie that
+ * lasts as long as the browser session.
+ *
+ * @inner
+ * @private
+ * @param {object} sess - the session object
+ * @returns {number|null|undefined}
+ */
+function lifetimeOf(sess) {
+    return ( sess && sess.cookie ) ? sess.cookie.originalMaxAge : undefined;
+}
+
+/**
+ * Tell whether the request changed the cookie lifetime of a session it loaded.
+ * express-session leaves the cookie out of its « was the session modified »
+ * test, so a lifetime changed alone reaches the store through `touch()`, and a
+ * store whose `touch()` only moves the expiry would lose it (#B1207).
+ *
+ * @memberof module:session-record
+ * @param {object} sess - the session object, as the store received it
+ * @returns {boolean} `true` only for a loaded session whose lifetime differs from the one it was loaded with
+ *
+ * @example
+ * if ( sessionRecord.lifetimeChanged(sess) ) {
+ *     // write the record with the request's cookie, not only a new expiry
+ * }
+ */
+function lifetimeChanged(sess) {
+    return isStored(sess) && loadedLifetimes.has(sess) && loadedLifetimes.get(sess) !== lifetimeOf(sess);
 }
 
 /**
@@ -139,6 +184,7 @@ function isNamed(err, name) {
 module.exports = {
     isNamed     : isNamed,
     isStored    : isStored,
+    lifetimeChanged : lifetimeChanged,
     markStored  : markStored,
     refresh     : refresh,
     track       : track

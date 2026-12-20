@@ -273,6 +273,25 @@ module.exports = function(session, bundle) {
         var maxAge = sess.cookie && sess.cookie.maxAge;
         var ttl    = this.ttl || ('number' === typeof maxAge ? maxAge / 1000 | 0 : oneDay);
         if (ttl > 0) {
+            // #B1207 — a cookie lifetime changed alone reaches the store here, not through set(): EXPIRE kept
+            // the old one in the record, so the next request was back to it. The record is read and written
+            // again with this request's cookie, only while the key exists (#B1204). Between the read and the
+            // write a save by another request is not seen; a plain touch still costs one EXPIRE.
+            if ( sessionRecord.lifetimeChanged(sess) ) {
+                var client = this.client;
+                client.get(key, function(err, raw) {
+                    if (err) { return fn(err); }
+                    var record;
+                    try {
+                        record = sessionRecord.refresh(raw, sess);
+                    } catch (parseErr) {
+                        return fn(parseErr);
+                    }
+                    if ( record === null ) { return fn(null); } // the key is gone: nothing to extend
+                    client.set(key, record, 'EX', ~~ttl, 'XX', fn);
+                });
+                return;
+            }
             this.client.expire(key, ~~ttl, fn);
         } else {
             fn();

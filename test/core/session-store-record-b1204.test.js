@@ -259,3 +259,65 @@ describe('#B1204 session-record', function () {
         assert.equal(require(RECORD).isStored(null), false);
     });
 });
+
+// #B1207 — Redis and SQLite: a cookie lifetime changed alone reaches the store through touch(), not set()
+[['redis', 'redis/lib/session-store.js', redis], ['sqlite', 'sqlite/lib/session-store.js', sqlite]].forEach(function (t) {
+
+    describe('#B1207 ' + t[0] + ': touch() and the cookie lifetime', function () {
+
+        /** A scene whose Redis stand-in also answers GET, from the record the scene holds. */
+        function lifetimeScene() {
+            var s = scene(t[1], t[2]);
+            if (t[0] === 'redis') { s.fields.client.get = function (k, cb) { if (s.c.fail) { return cb(s.c.fail); } cb(null, s.raw()); }; }
+            return s;
+        }
+
+        it('a lifetime changed alone reaches the record, with the rest of the record as it is now', async function () {
+            var s = lifetimeScene(), sess = s.loaded({ user: 'ada' });
+            s.put(JSON.stringify(newSession({ user: 'ada', theme: 'late' }))); // another request saved meanwhile
+            sess.cookie.originalMaxAge = sess.cookie.maxAge = 7200000;
+            assert.equal(await s.call('touch', sess), null);
+            assert.deepEqual([s.json().cookie.originalMaxAge, s.json().user, s.json().theme], [7200000, 'ada', 'late']);
+            assert.ok(Math.abs(s.ttl() - 7200) <= 1, 'ttl ' + s.ttl());
+        });
+
+        it('CONTROL: an unchanged lifetime moves the expiry only and leaves the record\'s bytes alone', async function () {
+            var s = lifetimeScene(), sess = s.loaded({ user: 'ada' }), before = s.raw();
+            assert.equal(await s.call('touch', sess), null);
+            assert.equal(s.raw(), before);
+            assert.ok(Math.abs(s.ttl() - 3600) <= 1, 'ttl ' + s.ttl());
+        });
+
+        it('a lifetime changed on a session whose record is gone does not create it again', async function () {
+            var s = lifetimeScene(), sess = s.loaded({ user: 'ada' });
+            s.drop();
+            sess.cookie.originalMaxAge = sess.cookie.maxAge = 7200000;
+            assert.equal(await s.call('touch', sess), null);
+            assert.equal(s.raw(), null);
+        });
+
+        if (t[0] === 'redis') {
+            it('a GET that fails is reported, and nothing is written', async function () {
+                var s = lifetimeScene(), sess = s.loaded({ user: 'ada' }), before = s.raw();
+                sess.cookie.originalMaxAge = sess.cookie.maxAge = 7200000;
+                s.c.fail = named('ConnectionError');
+                assert.equal((await s.call('touch', sess)).name, 'ConnectionError');
+                assert.equal(s.raw(), before);
+            });
+        }
+    });
+});
+
+describe('#B1207 session-record: lifetimeChanged()', function () {
+
+    it('is true only for a loaded session whose lifetime differs from the one it was loaded with', function () {
+        var r = require(RECORD), Mine = function () {};
+        Mine.prototype = Object.create(Store.prototype); r.track(Mine, Store);
+        var store = new Mine(), loaded = store.createSession({}, JSON.parse(JSON.stringify(newSession({ user: 'ada' }))));
+        assert.equal(r.lifetimeChanged(loaded), false, 'as loaded');
+        loaded.cookie.originalMaxAge = loaded.cookie.maxAge = 7200000;
+        assert.equal(r.lifetimeChanged(loaded), true, 'changed');
+        assert.equal(r.lifetimeChanged(newSession({ user: 'bob' })), false, 'a new session');
+        assert.equal(r.lifetimeChanged(null), false);
+    });
+});

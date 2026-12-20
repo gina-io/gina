@@ -327,6 +327,17 @@ module.exports = function(session, bundle) {
 
         var expires = Math.floor(Date.now() / 1000) + ~~ttl;
         try {
+            // #B1207 — a cookie lifetime changed alone reaches the store here, not through set(): the expiry
+            // alone kept the old lifetime in the row. The live row is read and written again with this
+            // request's cookie; a row that is gone or expired is left as it is (#B1204).
+            if ( sessionRecord.lifetimeChanged(sess) ) {
+                var row = this._stmtGet.get(this.prefix + sid, Math.floor(Date.now() / 1000));
+                var record = row ? sessionRecord.refresh(row.data, sess) : null;
+                if ( record !== null ) {
+                    this._stmtReplace.run(record, expires, this.prefix + sid);
+                }
+                return fn();
+            }
             this._stmtTouch.run(expires, this.prefix + sid);
             fn();
         } catch(err) {
