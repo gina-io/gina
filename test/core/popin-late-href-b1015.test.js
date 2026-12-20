@@ -83,7 +83,9 @@ var ENABLED = function (e) {
     return '( ' + e + '.currentTarget.getAttribute(\'disabled\') == null || ' + e + '.currentTarget.getAttribute(\'disabled\') == \'false\' )';
 };
 var REG_OPEN    = 'addListener(gina, $element, \'click\', function(event) {';
-var REG_TO_BROWSER = REG_OPEN + ' if ( type == \'link\' && ( event.currentTarget.getAttribute(\'download\') != null || ' + SCHEME('event') + ' ) && ' + ENABLED('event') + ' ) { event.stopPropagation(); return; }';
+// #B1182: register()'s return for a Cmd/Ctrl, Shift or Alt click on a link, ahead of the others
+var REG_KEYS    = 'if ( type != \'close\' && isBrowserLinkClick(event) ) { event.stopPropagation(); return; }';
+var REG_TO_BROWSER = REG_OPEN + ' ' + REG_KEYS + ' if ( type == \'link\' && ( event.currentTarget.getAttribute(\'download\') != null || ' + SCHEME('event') + ' ) && ' + ENABLED('event') + ' ) { event.stopPropagation(); return; }';
 var REG_LATE    = 'if ( type == \'action\' && /^false$/i.test(event.currentTarget.getAttribute(\'data-gina-popin-is-link\')) && !_rePopinClick.test(event.currentTarget.id)'
     + ' && event.currentTarget.getAttribute(\'href\') && event.currentTarget.getAttribute(\'href\') != \'#\' && ' + ENABLED('event') + ' ) {'
     + ' if ( event.currentTarget.getAttribute(\'target\') != null && event.currentTarget.getAttribute(\'target\') != \'\' || event.currentTarget.getAttribute(\'download\') != null'
@@ -93,6 +95,7 @@ var REG_LATE    = 'if ( type == \'action\' && /^false$/i.test(event.currentTarge
 var REG_TARGET  = 'if ( type == \'link\' && event.currentTarget.getAttribute(\'target\') != null && event.currentTarget.getAttribute(\'target\') != \'\' && ' + ENABLED('event') + ' ) { event.stopPropagation(); return; }';
 var OWN_OPEN    = 'addListener(gina, $link[i], \'click\', function(linkEvent) {';
 var OWN_RETURNS = OWN_OPEN + ' if ( /^false$/i.test(linkEvent.currentTarget.getAttribute(\'data-gina-popin-is-link\')) ) { return; }'
+    + ' if ( isBrowserLinkClick(linkEvent) ) { return; }'
     + ' if ( ( linkEvent.currentTarget.getAttribute(\'download\') != null || ' + SCHEME('linkEvent') + ' ) && ' + ENABLED('linkEvent') + ' ) { return; }'
     + ' if ( linkEvent.currentTarget.getAttribute(\'target\') != null && linkEvent.currentTarget.getAttribute(\'target\') != \'\' && ' + ENABLED('linkEvent') + ' ) { return; }'
     + ' linkEvent.preventDefault();';
@@ -107,9 +110,9 @@ var OWN_WAS = OWN_OPEN + ' linkEvent.preventDefault();';
  */
 function assertChange(code) {
     assert.equal(count(code, REG_WAS), 0, 'register()\'s click listener no longer opens with its cancel');
-    assert.equal(count(code, REG_TO_BROWSER + ' ' + REG_TARGET + ' ' + REG_LATE), 1, 'register()\'s click listener opens with the #B1016 / #B1018 test, then the #B1188 target test, then the #B1015 one, then its cancel');
+    assert.equal(count(code, REG_TO_BROWSER + ' ' + REG_TARGET + ' ' + REG_LATE), 1, 'register()\'s click listener opens with the #B1182 test, then the #B1016 / #B1018 one, then the #B1188 target test, then the #B1015 one, then its cancel');
     assert.equal(count(code, OWN_WAS), 0, 'the link\'s own click listener no longer opens with preventDefault()');
-    assert.equal(count(code, OWN_RETURNS), 1, 'the link\'s own click listener returns for an action <a>, for a download or another scheme and for a target, before preventDefault()');
+    assert.equal(count(code, OWN_RETURNS), 1, 'the link\'s own click listener returns for an action <a>, for a click with a key held (#B1182), for a download or another scheme and for a target, before preventDefault()');
 }
 
 /**
@@ -166,7 +169,7 @@ describe('#B1015 02 - the built bundles carry the change', function () {
     var M_SCHEME_NOT = '(!/^[a-z][a-z0-9+.\\-]*:/i.test(«e».currentTarget.getAttribute(\'href\'))||/^https?:/i.test(«e».currentTarget.getAttribute(\'href\')))';
     var M_DISABLED   = '«e».currentTarget.getAttribute(\'disabled\')!=null&&«e».currentTarget.getAttribute(\'disabled\')!=\'false\'';
     // …addListener(gina,Gb,'click',function(mb){if(ub!='link'||mb.currentTarget.getAttribute('download')==null&&(!/^[a-z]…:/i.test(…)||/^https?:/i.test(…))||…disabled…)if(ub!='link'||mb.currentTarget.getAttribute('target')==null||mb.currentTarget.getAttribute('target')==''||…disabled…)if(ub!='action'||…){cancelEvent(mb);…
-    var MIN_REG_OPEN = shape('addListener(gina,«el»,\'click\',function(«e»){if(«t»!=\'link\'||«e».currentTarget.getAttribute(\'download\')==null&&' + M_SCHEME_NOT + '||' + M_DISABLED + ')'
+    var MIN_REG_OPEN = shape('addListener(gina,«el»,\'click\',function(«e»){if(«t»!=\'close\'&&«b»(«e»))«e».stopPropagation();else if(«t»!=\'link\'||«e».currentTarget.getAttribute(\'download\')==null&&' + M_SCHEME_NOT + '||' + M_DISABLED + ')'
         + 'if(«t»!=\'link\'||«e».currentTarget.getAttribute(\'target\')==null||«e».currentTarget.getAttribute(\'target\')==\'\'||' + M_DISABLED + ')'
         + 'if(«t»!=\'action\'||!/^false$/i.test(«e».currentTarget.getAttribute(\'data-gina-popin-is-link\'))||«r».test(«e».currentTarget.id)||!«e».currentTarget.getAttribute(\'href\')'
         + '||«e».currentTarget.getAttribute(\'href\')==\'#\'||' + M_DISABLED + '){cancelEvent(«e»);');
@@ -175,7 +178,7 @@ describe('#B1015 02 - the built bundles carry the change', function () {
         + '||/#/.test(«e».currentTarget.getAttribute(\'href\'))||/^[a-z][a-z0-9+.\\-]*:/i.test(«e».currentTarget.getAttribute(\'href\'))&&!/^https?:/i.test(«e».currentTarget.getAttribute(\'href\'))'
         + '?«e».stopPropagation():(cancelEvent(«e»),«p».isRedirecting=!0,triggerEvent(gina,«e».target,«e».currentTarget.id,«p»));else «e».stopPropagation();else «e».stopPropagation()})');
     // …addListener(gina,na[fa],'click',function(ub){if(!/^false$/i.test(…is-link…)&&(…download…==null&&(…scheme…)||…disabled…)&&(…target…==null||…target…==''||…disabled…)){ub.preventDefault();…
-    var MIN_OWN      = shape('addListener(gina,«a»[«i»],\'click\',function(«e»){if(!/^false$/i.test(«e».currentTarget.getAttribute(\'data-gina-popin-is-link\'))'
+    var MIN_OWN      = shape('addListener(gina,«a»[«i»],\'click\',function(«e»){if(!/^false$/i.test(«e».currentTarget.getAttribute(\'data-gina-popin-is-link\'))&&!«b»(«e»)'
         + '&&(«e».currentTarget.getAttribute(\'download\')==null&&' + M_SCHEME_NOT + '||' + M_DISABLED + ')'
         + '&&(«e».currentTarget.getAttribute(\'target\')==null||«e».currentTarget.getAttribute(\'target\')==\'\'||' + M_DISABLED + ')){«e».preventDefault();');
     // the pre-fix openings, each unique to its listener
