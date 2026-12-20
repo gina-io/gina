@@ -173,6 +173,8 @@ describe('#B994 02 - the built bundles carry the change', function () {
     var MIN_SKIP_OLD = /([\w$]+)\[([\w$]+)\]\.getAttribute\('disabled'\)==null&&\(\1\[\2\]\.id=\/\^null\$\/i\.test\(/g;
     // the skip kept for an <a> with no href: if(na[fa].getAttribute('href')||na[fa].getAttribute('disabled')==null)na[fa].id=/^null$/i.test(…
     var MIN_SKIP_NOHREF = /if\(([\w$]+)\[([\w$]+)\]\.getAttribute\('href'\)\|\|\1\[\2\]\.getAttribute\('disabled'\)==null\)\1\[\2\]\.id=\/\^null\$\/i\.test\(/g;
+    // the same skip, negated, as Closure writes it since the loop also skips a bound link (#B1011): …||!na[fa].getAttribute('href')&&na[fa].getAttribute('disabled')!=null||(na[fa].id=/^null$/i.test(…
+    var MIN_SKIP_NOHREF_OR = /\|\|!([\w$]+)\[([\w$]+)\]\.getAttribute\('href'\)&&\1\[\2\]\.getAttribute\('disabled'\)!=null\|\|\(\1\[\2\]\.id=\/\^null\$\/i\.test\(/g;
 
     it('control: each bundle carries register()\'s listener and the link loop once', function () {
         assert.equal((distJs.match(new RegExp(REGISTER_RE.source, 'gm')) || []).length, 1);
@@ -190,6 +192,6 @@ describe('#B994 02 - the built bundles carry the change', function () {
         assert.equal((distMin.match(MIN_FLAG_NEW) || []).length, 1);
         assert.equal((distMin.match(MIN_FLAG_OLD) || []).length, 0, 'the shipped flag, set before the gate');
         assert.equal((distMin.match(MIN_SKIP_OLD) || []).length, 0, 'the shipped bind-time skip of every disabled link');
-        assert.equal((distMin.match(MIN_SKIP_NOHREF) || []).length, 1, 'the skip kept for an <a> with no href');
+        assert.equal((distMin.match(MIN_SKIP_NOHREF) || []).length + (distMin.match(MIN_SKIP_NOHREF_OR) || []).length, 1, 'the skip kept for an <a> with no href');
     });
 });

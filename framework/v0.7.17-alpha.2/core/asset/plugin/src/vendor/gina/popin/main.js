@@ -261,7 +261,7 @@ define('gina/popin', [ 'require', 'lib/domain', 'lib/loading-state', 'lib/merge'
             document.body.appendChild($container);
 
             instance.target     = $container;
-            instance.on         = on;
+            instance.on         = onPopinManager;
 
             gina.popinContainer  = instance.id;
             //gina.hasPopinHandler = true;
@@ -269,7 +269,103 @@ define('gina/popin', [ 'require', 'lib/domain', 'lib/loading-state', 'lib/merge'
 
         var popinGetContainer = function () {
             instance.target     = document.getElementById(gina.popinContainer);
-            instance.on         = on;
+            instance.on         = onPopinManager;
+        }
+
+        // #B803 — the events `gina.popin.on()` hears from every popin. `ready` and `init` belong to the instance.
+        var POPIN_EVENTS = ['open', 'loaded', 'close', 'success', 'error', 'destroy'];
+        // popin id -> the listeners relayPopinEvents() put on the container for it
+        var popinRelays = {};
+
+        /**
+         * onPopinManager
+         *
+         * #B803 — `on()` of a popin instance. On `gina.popin`, a popin event (POPIN_EVENTS) is heard from EVERY
+         * popin, those registered later included, as the popin guide documents: the handler receives the event
+         * and its payload, as one given to a popin's own `on()` does. Before, the name was completed with the
+         * INSTANCE id while the plugin fires it under the POPIN id, so such a handler never ran. Every handler
+         * given is kept, where the shared `on()` drops a second one for the same name. Any other event, and any
+         * other instance, goes to the shared `on()`.
+         *
+         * @inner
+         * @this {object} the popin instance
+         * @param {string} event - the event name, without an id
+         * @param {function} cb - `function(event, data)`; `event.target` is the popin's element, or the container
+         * @returns {object} the instance
+         *
+         * @example
+         * gina.popin.on('open', function (event, $popin) { console.log($popin.name); });
+         */
+        function onPopinManager(event, cb) {
+            if ( this !== gina.popin || POPIN_EVENTS.indexOf(event) < 0 || typeof(cb) != 'function' ) {
+                return on.call(this, event, cb);
+            }
+            if ( !this.popinHandlers ) { this.popinHandlers = {}; }
+            if ( !this.popinHandlers[event] ) { this.popinHandlers[event] = []; }
+            this.popinHandlers[event].push(cb);
+            return this;
+        }
+
+        /**
+         * relayPopinEvents
+         *
+         * #B803 — hands a popin's events to the handlers of `gina.popin.on()`, from one listener per event on
+         * the container, where each `<event>.<popin id>` is fired or bubbles to, and on an in-page dialog itself:
+         * it stands outside the container and fires its `close` on itself. Attached natively: the shared
+         * addListener() writes the name in `gina.events`, which other code reads as « already listened to ».
+         * Called wherever a popin enters the registry; its last event, `destroy`, detaches the listeners.
+         * A handler that throws is reported as an uncaught error and does not stop the next one.
+         *
+         * @inner
+         * @param {object} $popin - the popin being registered
+         */
+        function relayPopinEvents($popin) {
+            var id = $popin.id, $container = instance.target;
+            if ( popinRelays[id] || !$container ) { return; }
+            var $targets = [$container];
+            if ( $popin.target && !$container.contains($popin.target) ) { $targets.push($popin.target); }
+            popinRelays[id] = POPIN_EVENTS.map(function (name) {
+                var relay = function (e) {
+                    // `loaded` carries the body; a link's load fires it once more with the popin itself (#B579)
+                    if ( name != 'loaded' || typeof(e.detail) == 'string' ) {
+                        var handlers = ( gina.popin && gina.popin.popinHandlers && gina.popin.popinHandlers[name] || [] ).slice();
+                        handlers.forEach(function (cb) {
+                            try { cb(e, e.detail); } catch (err) { setTimeout(function () { throw err; }, 0); }
+                        });
+                    }
+                    if ( name == 'destroy' ) {
+                        popinRelays[id].forEach(function (l) {
+                            $targets.forEach(function ($t) { $t.removeEventListener(l.evt, l.fn, false); });
+                        });
+                        delete popinRelays[id];
+                    }
+                };
+                $targets.forEach(function ($t) { $t.addEventListener(name + '.' + id, relay, false); });
+                return { evt: name + '.' + id, fn: relay };
+            });
+        }
+
+        /**
+         * announceLoaded
+         *
+         * #B1201 — fires `loaded.<id>` for content that came from a preload. `popinLoad` fires it for its own
+         * answer, and the plugin's own listeners then apply the body; a preloaded open applies it directly, so
+         * the event the guide gives for « content arrival » never came. It is fired here once the content is in
+         * place, for the page only: the plugin's own listeners skip it (`$popin._announcingLoaded`), or they
+         * would apply the body a second time.
+         *
+         * @inner
+         * @param {object} $popin - the popin
+         * @param {HTMLElement} $el - its element
+         * @param {string} body - the content that was applied
+         */
+        function announceLoaded($popin, $el, body) {
+            $popin._announcingLoaded = true;
+            try {
+                triggerEvent(gina, $el, 'loaded.' + $popin.id, body);
+            } finally {
+                $popin._announcingLoaded = false;
+            }
         }
 
         /**
@@ -893,6 +989,10 @@ define('gina/popin', [ 'require', 'lib/domain', 'lib/loading-state', 'lib/merge'
             }
             associateLabel($el);
             focusInitial($el);
+            // #B1201 — a preloaded body came without its `loaded.<id>`; popinLoad's own answer came by it
+            if ( !$popin._announcingLoaded ) {
+                announceLoaded($popin, $el, body);
+            }
         }
 
         /**
@@ -1474,6 +1574,7 @@ define('gina/popin', [ 'require', 'lib/domain', 'lib/loading-state', 'lib/merge'
                 // it has to survive close + reopen.
                 $dialogPopin.isInPageDialog = true;
                 instance.$popins[id]       = $dialogPopin;
+                relayPopinEvents($dialogPopin); // #B803
             }
             $dialogPopin.modal       = descriptor.modal;
             $dialogPopin.openTrigger = $trigger ? ( $trigger.id || $trigger.getAttribute('id') ) : null;
@@ -1550,6 +1651,7 @@ define('gina/popin', [ 'require', 'lib/domain', 'lib/loading-state', 'lib/merge'
                 if ( !existing ) {
                     var clone = merge({}, $popin);
                     registerPopin(clone, merge({ 'name': name }, self.options));
+                    relayPopinEvents(clone); // #B803
                     existing = getPopinByName(name);
                 }
                 existing.openTrigger   = triggerId;
@@ -1576,6 +1678,7 @@ define('gina/popin', [ 'require', 'lib/domain', 'lib/loading-state', 'lib/merge'
                 if ( !existing._declarativeLoaded ) {
                     var $loadedEl = ensurePopinDialog(existing);
                     var onDeclarativeLoaded = function (loadedEvent) {
+                        if ( existing._announcingLoaded ) { return; } // #B1201 — already applied
                         loadedEvent.preventDefault();
                         // #B579 — popinLoadContent's redirect emit fires this same event with the
                         // POPIN OBJECT as detail (the legacy listener only binds + opens on it): a
@@ -1587,7 +1690,13 @@ define('gina/popin', [ 'require', 'lib/domain', 'lib/loading-state', 'lib/merge'
                         if ( existing._loadSeq !== existing._declarativeLoadSeq ) {
                             return;
                         }
-                        handleLoadedBody(loadedEvent.detail, existing, ensurePopinDialog(existing));
+                        // #B1201 — this event is the `loaded.<id>` of the body: handleLoadedBody fires no other
+                        existing._announcingLoaded = true;
+                        try {
+                            handleLoadedBody(loadedEvent.detail, existing, ensurePopinDialog(existing));
+                        } finally {
+                            existing._announcingLoaded = false;
+                        }
                     };
                     $loadedEl.addEventListener('loaded.' + existing.id, onDeclarativeLoaded, false);
                     existing._declarativeLoaded = { el: $loadedEl, fn: onDeclarativeLoaded };
@@ -1782,6 +1891,7 @@ define('gina/popin', [ 'require', 'lib/domain', 'lib/loading-state', 'lib/merge'
                             var doLoad = function() {
                                 var fired = false;
                                 addListener(gina, $popin.target, 'loaded.'+$popin.id, function(e) {
+                                    if ( $popin._announcingLoaded ) { return; } // #B1201 — already applied
                                     e.preventDefault();
 
                                     // console.debug('Popin loaded: true, fired: '+ fired + ', $popin.isOpen: '+ $popin.isOpen);
@@ -1948,6 +2058,7 @@ define('gina/popin', [ 'require', 'lib/domain', 'lib/loading-state', 'lib/merge'
 
                         if ( typeof(gina.events[_evt]) == 'undefined' ) {
                             addListener(gina, $el, _evt, function(e) {
+                                if ( $popin._announcingLoaded ) { return; } // #B1201 — already applied
 
                                 e.preventDefault();
 
@@ -2133,7 +2244,10 @@ define('gina/popin', [ 'require', 'lib/domain', 'lib/loading-state', 'lib/merge'
                         // depends on the event name and the element id being the same string.
                         var _isClickTrigger = /^popin\.click\./.test(event.currentTarget.id);
 
-                        if ( !_isClickTrigger ) {
+                        // #B1011: an `<a>` with an `id` of its own and no `href` does nothing until it is given
+                        // one, as one without an `id`; its click closed the popin
+                        // was: if ( !_isClickTrigger ) {
+                        if ( !_isClickTrigger && type == 'close' ) {
                             cancelEvent(event);
                             // Just in case we left the popin with a link:target = _blank
                             $popin.isRedirecting = false;
@@ -2307,7 +2421,12 @@ define('gina/popin', [ 'require', 'lib/domain', 'lib/loading-state', 'lib/merge'
                 }
 
 
-                if ( typeof(gina.events[evt]) == 'undefined' || gina.events[evt] != $close[b].id ) {
+                // #B804 — once per ELEMENT. The test read `gina.events`, which holds names: a close element with
+                // an `id` of its own comes back under the same name on the next open, a new element that was
+                // taken for the bound one, so its click did nothing from the second open on.
+                // was: if ( typeof(gina.events[evt]) == 'undefined' || gina.events[evt] != $close[b].id ) {
+                if ( !$close[b]._popinBound ) {
+                    $close[b]._popinBound = true;
                     register('close', evt, $close[b])
                 }
             }
@@ -2331,6 +2450,10 @@ define('gina/popin', [ 'require', 'lib/domain', 'lib/loading-state', 'lib/merge'
                 // so a protocol-relative one (`//host/x`) counts. A link carrying `disabled` stays bound (#B1008):
                 // register()'s gate ignores its clicks, and popinLoad refuses its load once it is enabled. This skip
                 // comes first: the two skips are independent, and the one below stays next to the code it guards.
+                // #B1011: a link with an `id` of its own is collected at each bind; it is bound once, as the others
+                if ( $link[i]._popinBound ) {
+                    continue;
+                }
                 if (
                     $link[i].getAttribute('href') && /^https?:$/.test(String($link[i].protocol))
                     && ( $link[i].getAttribute('disabled') == null || $link[i].getAttribute('disabled') == 'false' )
@@ -2377,6 +2500,12 @@ define('gina/popin', [ 'require', 'lib/domain', 'lib/loading-state', 'lib/merge'
                         }
                     } else {
                         evt = $link[i]['id'];
+                        // #B1011: a link with an `id` of its own is typed as one without: register() took it for an
+                        // action, whose click closed the popin and loaded nothing. A legacy trigger in the content
+                        // (`popin.click.*`) keeps its own dispatch.
+                        if ( !/^popin\.click\./.test(evt) ) {
+                            $link[i].setAttribute('data-gina-popin-is-link', isLink);
+                        }
                     }
 
                     $link[i]['id'] = evt;
@@ -2483,9 +2612,9 @@ define('gina/popin', [ 'require', 'lib/domain', 'lib/loading-state', 'lib/merge'
                     })
                 }
 
-                if ( typeof(gina.events[evt]) == 'undefined' || gina.events[evt] != $link[i].id ) {
-                    register('link', evt, $link[i])
-                }
+                // was (#B804): if ( typeof(gina.events[evt]) == 'undefined' || gina.events[evt] != $link[i].id ) {
+                $link[i]._popinBound = true;
+                register('link', evt, $link[i])
 
 
             } // EO for(; i < len; ++i)
@@ -3723,6 +3852,7 @@ define('gina/popin', [ 'require', 'lib/domain', 'lib/loading-state', 'lib/merge'
                     'open': function () {
                         var fired = false;
                         addListener(gina, $el, 'loaded.' + id, function(e) {
+                            if ( $popin._announcingLoaded ) { return; } // #B1201 — already applied
 
                             e.preventDefault();
 
@@ -4461,6 +4591,7 @@ define('gina/popin', [ 'require', 'lib/domain', 'lib/loading-state', 'lib/merge'
                 if ( typeof(instance.$popins[popinId]) == 'undefined' ) {
                     var $newPopin = merge({}, $popin);
                     registerPopin($newPopin, options);
+                    relayPopinEvents($newPopin); // #B803
                 }
 
                 instance.isReady = true;
