@@ -186,7 +186,7 @@ function failingSdk(calls) {
         // callback channel FIRST — it sets self.instance = {}, which is what
         // keeps onError's `delete self.instance.reconnecting` from throwing
         // when the promise channel runs second.
-        queueMicrotask(function() { cb(err, null); });
+        if (cb) queueMicrotask(function() { cb(err, null); });
         return Promise.reject(err);
     };
 }
@@ -199,7 +199,7 @@ function succeedingSdk(calls) {
             bucket: function() { return { name: 'b', defaultCollection: function() { return {}; } }; },
             query: function() {}, close: function() {}
         };
-        queueMicrotask(function() { cb(null, conn); });
+        if (cb) queueMicrotask(function() { cb(null, conn); });
         return Promise.resolve(conn);
     };
 }
@@ -490,7 +490,7 @@ describe('08 - #B541: one failed connect attempt reports exactly once', function
         return function(url, opts, cb) {
             calls.push(url);
             var err = new Error('ECONNREFUSED ' + url);
-            queueMicrotask(function() { cb(err, null); });
+            if (cb) queueMicrotask(function() { cb(err, null); });
             return Promise.reject(err);
         };
     }

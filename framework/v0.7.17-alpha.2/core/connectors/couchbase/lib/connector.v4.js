@@ -340,7 +340,25 @@ function Connector(dbString) {
 
         try {
             console.debug('[CONNECTOR][' + local.bundle +'][' + dbString.database +'] Trying to connect to bucket `'+ dbString.bucketName +'`');
-            conn = await couchbase.connect(dbString.protocol + dbString.host, dbString, function onBucketOpened(bErr, conn) {
+            // #B1206 — SDK 4.8 deprecates the callback form of connect() (CBJS_DEP_CALLBACK: a warning at
+            // every boot; the next major removes it). The SDK's promise now drives the same onBucketOpened.
+            // Its handlers are attached before the await, so the order is unchanged: onBucketOpened runs
+            // first, then the await settles, and on a failure both still run, as with the callback form.
+            // conn = await couchbase.connect(dbString.protocol + dbString.host, dbString, function onBucketOpened(bErr, conn) {
+            /**
+             * Calls `fn(err, value)` once `promise` settles, the way the SDK called its callback.
+             * @inner
+             * @param {Promise} promise - what `couchbase.connect()` returned
+             * @param {function} fn - `onBucketOpened(bErr, conn)`
+             * @returns {undefined}
+             * @example
+             * whenSettled(couchbase.connect(url, options), function(err, cluster) {});
+             */
+            var whenSettled = function(promise, fn) {
+                promise.then(function onOpened(c) { fn(null, c); }, function onFailed(e) { fn(e, null); });
+            };
+            var connecting = couchbase.connect(dbString.protocol + dbString.host, dbString);
+            whenSettled(connecting, function onBucketOpened(bErr, conn) {
                 if (bErr) {
                     // console.emerg('[CONNECTOR][' + local.bundle +'] Could not connect to couchbase @`'+ dbString.protocol + dbString.host +'`\n'+ (bErr.stack || bErr.message || bErr) + '\nCheck:\n - if couchbabse is running\n - if bucket `'+dbString.bucketName+'` exists\n - if you have permission to access couchbase' );
                     var cErr = new Error('[CONNECTOR][' + local.bundle +'] Could not connect to couchbase @`'+ dbString.protocol + dbString.host +'`\n'+ (bErr.stack || bErr.message || bErr) + '\nCheck:\n - if couchbabse is running\n - if bucket `'+dbString.bucketName+'` exists\n - if you have permission to access couchbase');
@@ -469,6 +487,7 @@ function Connector(dbString) {
 
                 // return bucketConn
             });
+            conn = await connecting;
 
         } catch (err) {
             console.error('[CONNECTOR][' + local.bundle +']['+ local.env +'] Couchbase could not connect to bucket `'+ dbString.database +'`\n'+ (err.stack || err.message || err) );

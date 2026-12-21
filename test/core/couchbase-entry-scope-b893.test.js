@@ -158,7 +158,7 @@ function recordingSdk(calls, settleCalls) {
             bucket: function() { return { name: 'b', defaultCollection: function() { return {}; } }; },
             query: function() {}, close: function() {}
         };
-        queueMicrotask(function() { cb(null, conn); });
+        if (cb) queueMicrotask(function() { cb(null, conn); });
         return Promise.resolve(conn);
     };
 }
