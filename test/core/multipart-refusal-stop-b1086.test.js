@@ -58,14 +58,15 @@ describe('01 - #B1086 source pins (comment-stripped)', function () {
         return hits[0];
     }
 
-    it('01.1  the stop is declared once, after abortMultipart and ahead of the parser\'s \'error\' listener, and runs abortMultipart(), then request.pause(), then closeStreamAfterAnswer(request)', function () {
+    it('01.1  the stop is declared once, after abortMultipart and ahead of the parser\'s \'error\' listener, and runs abortMultipart(), then request.pause(), then closeStreamAfterAnswer(request), then, with no stream to close (HTTP/1.1), drainAfterAnswer() (#B1208)', function () {
         var text = lines.join(LF);
         assert.equal(countOf(text, DECL), 1, 'declared once');
         var at = text.indexOf(DECL);
         assert.ok(text.indexOf('var abortMultipart = function abortMultipart() {') < at, 'after abortMultipart');
         assert.ok(at < text.indexOf("busboy.on('error', function onBusboyError(err) {"), "ahead of the parser's 'error' listener");
         var body = text.slice(at + DECL.length, text.indexOf(LF + lines[lineOf(DECL)].match(/^\s*/)[0] + '};', at));
-        assert.deepEqual(body.split(LF).map(function (l) { return l.trim(); }).filter(Boolean), ['abortMultipart();', 'request.pause();', 'closeStreamAfterAnswer(request);']);
+        assert.deepEqual(body.split(LF).map(function (l) { return l.trim(); }).filter(Boolean), ['abortMultipart();', 'request.pause();', 'var isStreamClosing = closeStreamAfterAnswer(request);',
+            'if ( !isStreamClosing ) { drainAfterAnswer(request, response, maxSize); }']);
     });
 
     REFUSALS.forEach(function (r, i) {
