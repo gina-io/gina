@@ -1022,6 +1022,24 @@ function parseExposedPorts(stdout) {
 }
 
 /**
+ * The error for an env entry `composeEnvLines` refuses. It says WHICH entry
+ * (`index`) and what is wrong with it, never its text: a malformed entry is
+ * often a piece of a secret (one line of a private key kept in an env file),
+ * and the message goes to a terminal, a CI log or a GUI (#B1220).
+ *
+ * @inner
+ * @private
+ * @param {string} message - The reason, without the entry's text
+ * @param {number} index   - The entry's position in the caller's list, from 0
+ * @returns {Error} The error, with `index` set
+ */
+function envEntryError(message, index) {
+    var err = new Error(message);
+    err.index = index;
+    return err;
+}
+
+/**
  * Composes the `KEY=VALUE` lines of the env file `image:run` ships to podman,
  * validating every pair. Values NEVER reach a shell — the lines ride stdin
  * into a file (`cat > "$F"` remotely, a 0600 temp file natively) — so a value
@@ -1035,13 +1053,15 @@ function parseExposedPorts(stdout) {
  * @function composeEnvLines
  * @param {string[]} pairs - `KEY=VALUE` strings from every source, in order
  * @returns {string[]} The validated lines
- * @throws {Error} With a user-facing reason on a malformed pair, key or value
+ * @throws {Error} With a user-facing reason on a malformed pair, key or value.
+ *   Its `index` is the pair's position in `pairs`; the reason never holds the
+ *   text of a malformed pair or key, which may be a secret (#B1220)
  *
  * @example
  * composeEnvLines(['DB_HOST=db.internal', 'TOKEN=a=b,c']);
  * // ['DB_HOST=db.internal', 'TOKEN=a=b,c'] — only the FIRST `=` splits
  * @example
- * composeEnvLines(['2BAD=x']); // throws — key must not start with a digit
+ * composeEnvLines(['OK=1', '2BAD=x']); // throws, `err.index` is 1 — key must not start with a digit
  */
 function composeEnvLines(pairs) {
     var lines = [];
@@ -1049,15 +1069,19 @@ function composeEnvLines(pairs) {
         var pair = String(pairs[i]);
         var eq   = pair.indexOf('=');
         if (eq < 1) {
-            throw new Error('invalid env entry `' + pair + '` — expected KEY=VALUE');
+            // #B1220: the entry's text is never printed, it may be a piece of a secret
+            // was: throw new Error('invalid env entry `' + pair + '` — expected KEY=VALUE');
+            throw envEntryError('invalid env entry, not shown because it may hold a secret — expected KEY=VALUE', i);
         }
         var key = pair.substring(0, eq);
         var val = pair.substring(eq + 1);
         if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) {
-            throw new Error('invalid env key `' + key + '` — expected a letter or underscore followed by letters, digits or underscores');
+            // #B1220: nor the key's, the last line of a base64 block ends in `=` and reads as one
+            // was: throw new Error('invalid env key `' + key + '` — expected a letter or underscore followed by letters, digits or underscores');
+            throw envEntryError('invalid env key, not shown because it may hold a secret — expected a letter or underscore followed by letters, digits or underscores', i);
         }
         if (/[\r\n]/.test(val)) {
-            throw new Error('the env value for `' + key + '` contains a newline — the --env-file format is line-based and cannot carry one');
+            throw envEntryError('the env value for `' + key + '` contains a newline — the --env-file format is line-based and cannot carry one', i);
         }
         lines.push(key + '=' + val);
     }

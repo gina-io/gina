@@ -87,6 +87,16 @@ function Run(opt, cmd) {
     var self = { format: 'text', stream: false, rm: false };
 
     /**
+     * Where each env entry comes from, in the order `composeEnvLines` receives
+     * them: a line of the `--env-file`, or the n-th `--env-var`. A refused entry
+     * is named by it, because its text may be a secret (#B1220).
+     *
+     * @inner
+     * @type {string[]}
+     */
+    var envOrigins = [];
+
+    /**
      * Pure OCI packaging primitives — host descriptor resolution, spawn-arg
      * assembly, the ref/name/publish gates, EXPOSE + env composition. See
      * `lib/image-build`.
@@ -194,7 +204,10 @@ function Run(opt, cmd) {
             var arg = process.argv[i];
             var eq  = arg.indexOf('=');
             if (!/^\-\-/.test(arg) || eq < 0) continue;
-            if (arg.substring(2, eq) === 'env-var') out.push(arg.substring(eq + 1));
+            if (arg.substring(2, eq) === 'env-var') {
+                out.push(arg.substring(eq + 1));
+                envOrigins.push('--env-var number ' + out.length);
+            }
         }
         return out;
     };
@@ -211,11 +224,13 @@ function Run(opt, cmd) {
      */
     var readEnvFile = function (path) {
         var raw = fs.readFileSync(path, 'utf8');
-        return raw.split(/\r?\n/).filter(function (line) {
-            return !/^\s*$/.test(line) && !/^\s*#/.test(line);
-        }).map(function (line) {
-            return line.trim();
+        var out = [];
+        raw.split(/\r?\n/).forEach(function (line, l) {
+            if (/^\s*$/.test(line) || /^\s*#/.test(line)) return;
+            out.push(line.trim());
+            envOrigins.push('line ' + (l + 1) + ' of `' + path + '`');
         });
+        return out;
     };
 
     /**
@@ -445,7 +460,8 @@ function Run(opt, cmd) {
         try {
             envLines = imageBuild.composeEnvLines(envPairs);
         } catch (e) {
-            return fail(e.message || String(e));
+            var origin = envOrigins[e.index];
+            return fail((origin ? origin + ': ' : '') + (e.message || String(e)));
         }
 
         var host = hostUtil.resolveHost();

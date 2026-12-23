@@ -1,0 +1,3 @@
+kind: Fixed
+body: '`gina image:run` printed the text of a malformed `--env-file` line, or of a malformed `--env-var`, in its error message. A value that spans lines, such as a private key, is refused on its second line, so that line could reach a terminal, a CI log or a GUI. The message now names the place (the line number of the file, or the position of the `--env-var`) and never the text (#B1220).'
+time: 2026-12-23T11:10:15+01:00
