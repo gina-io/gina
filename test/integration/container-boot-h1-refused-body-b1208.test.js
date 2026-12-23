@@ -69,7 +69,7 @@ var LEFT         = 300 * KB;    // the body left behind a refusal: over what the
 var ANSWER_MS    = 10000;       // for a first answer, on a loaded host
 var NEXT_MS      = 4000;        // for the next answer on the connection: the stall was about 6 s
 var WRITER_TRIES = 12;
-var DRAIN_MS     = 2000;        // the bounds of drainAfterAnswer() in core/server.js
+var DRAIN_MS     = 2000;        // the bounds of drainAfterAnswer() in core/server.drain-after-answer.js
 var DRAIN_BYTES  = 8 * MB;
 
 var GINA_ROOT = process.env.B1208_GINA_ROOT || path.resolve(__dirname, '../..');

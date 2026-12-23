@@ -48,6 +48,9 @@ const console           = lib.logger;
 const Collection        = lib.Collection;
 const cache             = new lib.Cache();
 const renderCache       = new lib.RenderCache();
+// #B1208 / #B1209 — over HTTP/1.1, reads and drops the rest of a refused body for a bounded time: the control
+// endpoints below call it ahead of the 400 that refuses a body past its 4 KB cap (core/server.js calls the same)
+const drainAfterAnswer  = require('./server.drain-after-answer').drainAfterAnswer;
 
 
 const env               = process.env.NODE_ENV
@@ -139,6 +142,10 @@ function _instrumentKeyValid(req) {
  * Accepts Buffer and string chunks: a request whose encoding was set emits strings
  * (core/server.js calls `request.setEncoding` for every non-multipart request), which
  * are turned back into bytes so the cap counts bytes and the read cannot throw (#B714).
+ * Past the cap it calls back with `body too large`, then destroys the request, unless the
+ * callback has handed it to drainAfterAnswer() (`req._ginaDrain` is set, over HTTP/1.1): the
+ * rest of the body is then read and dropped after the 400, and the client reads that answer
+ * instead of a reset (#B1209). The callback runs synchronously, ahead of that check.
  *
  * @inner
  * @param {http.IncomingMessage|http2.Http2ServerRequest} req
@@ -172,7 +179,12 @@ function _readInstrumentBody(req, cb) {
         _size += chunk.length;
         if (_size > _MAX) {
             _finish(new Error('body too large'));
-            try { req.destroy(); } catch (e) {}
+            // #B1209 — a caller that answered and then handed the request to drainAfterAnswer()
+            // (HTTP/1.1, core/server.drain-after-answer.js) reads and drops the rest of the body:
+            // destroyed here, the connection could be reset before the client has read the 400.
+            // _finish() runs the callback first, so its drain is in place by now. Destroyed as
+            // before otherwise: over HTTP/2, or for a caller that drains nothing.
+            if ( !req._ginaDrain ) { try { req.destroy(); } catch (e) {} }
             return;
         }
         _chunks.push(chunk);
@@ -2042,6 +2054,10 @@ function ServerEngineClass(options) {
 
                 return _readInstrumentBody(request, function(_mbErr, _mbBody) {
                     if ( _mbErr ) {
+                        // #B1209 — the body may still be arriving (past its 4 KB cap, or after the read timeout):
+                        // over HTTP/1.1 its rest is read and dropped after the 400, so the client reads the answer,
+                        // and the reader leaves the request to that drain instead of destroying it
+                        drainAfterAnswer(request, response);
                         return _mtSend(400, { error: 'bad_request', message: '/_gina/maintenance: ' + _mbErr.message });
                     }
                     if ( !_mbBody || ( _mbBody.enable !== true && _mbBody.enable !== false ) ) {
@@ -2143,6 +2159,8 @@ function ServerEngineClass(options) {
                 }
                 return _readInstrumentBody(request, function(_bErr, _body) {
                     if (_bErr) {
+                        // #B1209 — as for /_gina/maintenance: drain the rest of a body still arriving, ahead of the 400
+                        drainAfterAnswer(request, response);
                         return _instrSend(400, { error: 'bad_request', message: '/_gina/instrument: ' + _bErr.message });
                     }
                     if (_body && _body.enable === false) {

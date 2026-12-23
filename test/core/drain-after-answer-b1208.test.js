@@ -2,7 +2,8 @@
  * #B1208 / #B1200 — drainAfterAnswer(): over HTTP/1.1, what is left of a refused body is read and dropped, for a
  * bounded time, then the connection is closed if that body has not ended.
  *
- * 01  source pins (comment-stripped): the helper is declared once at module scope, and the places that refuse a
+ * 01  source pins (comment-stripped): the helper is declared once, at the scope of its module (#B1209 moved it, with its
+ *     bounds, from core/server.js to core/server.drain-after-answer.js), and the places that refuse a
  *     request while its body is arriving call it: after their answer, the multipart refusals' stop, the parser's
  *     'error', the 431 of the byte counter and the 413 (the last two leave their request.destroy() to HTTP/2); ahead of
  *     its answer, the 431 read from the content-length, only when the connection closes after it.
@@ -13,8 +14,9 @@
  *     the bounds where a stand-in cannot tell: a body nobody had started to read, an answer stuck on its client (on
  *     Bun the first is skipped, and the second before 1.4.3: see there).
  *
- * Seam: B1208_SERVER_SRC=<path to a core/server.js> reads THAT file (red-first on the file before this change: every
- * 01 arm fails and the 02 arms are cancelled, their before() finding no helper).
+ * Seams: B1208_SERVER_SRC=<path to a core/server.js> and B1208_HELPER_SRC=<path to a core/server.drain-after-answer.js>
+ * read THOSE files (red-first on the files before this change: every 01 arm fails and the 02 arms are cancelled, their
+ * before() finding no helper).
  *
  * The booted-bundle arms: test/integration/container-boot-h1-refused-body-b1208.test.js.
  */
@@ -28,6 +30,8 @@ var net          = require('net');
 
 var FW         = require('../fw');
 var SERVER_SRC = process.env.B1208_SERVER_SRC || path.join(FW, 'core/server.js');
+// #B1209 — the helper and its bounds live in their own module, which core/server.js and core/server.isaac.js require
+var HELPER_SRC = process.env.B1208_HELPER_SRC || path.join(FW, 'core/server.drain-after-answer.js');
 var LF         = '\n';
 var DECL       = 'var drainAfterAnswer = function(request, response, cap) {';
 
@@ -35,10 +39,10 @@ function stripComments(src) { return src.split(LF).filter(function (l) { return 
 function countOf(text, needle) { return text.split(needle).length - 1; }
 function sleep(ms) { return new Promise(function (resolve) { setTimeout(resolve, ms); }); }
 
-/** The helper, extracted from the source; the function returned takes its three bounds. */
+/** The helper, extracted from its module; the function returned takes its three bounds. */
 function lift() {
-    var raw = fs.readFileSync(SERVER_SRC, 'utf8');
-    var a = raw.indexOf(DECL), b = raw.indexOf('var parseByteSize = function(value) {', a);
+    var raw = fs.readFileSync(HELPER_SRC, 'utf8');
+    var a = raw.indexOf(DECL), b = raw.indexOf('\nmodule.exports = {', a);
     assert.ok(a > -1 && b > a, '[instrument] the helper is located');
     return new Function('DRAIN_AFTER_ANSWER_MS', 'DRAIN_AFTER_ANSWER_BYTES', 'DRAIN_ANSWER_WAIT_MS', raw.slice(a, b) + LF + 'return drainAfterAnswer;');
 }
@@ -55,12 +59,13 @@ describe('01 - #B1208 source pins (comment-stripped)', function () {
         return active.slice(a, b);
     }
 
-    it('01.1  the helper is declared once, at module scope, and five places call it', function () {
-        assert.equal(countOf(active, LF + DECL), 1);
-        assert.equal(countOf(active, 'drainAfterAnswer('), 5);
-        assert.match(active, /\nvar DRAIN_AFTER_ANSWER_MS\s*= 2000;/);
-        assert.match(active, /\nvar DRAIN_ANSWER_WAIT_MS\s*= 30000;/);
-        assert.match(active, /\nvar DRAIN_AFTER_ANSWER_BYTES\s*= 8 \* 1024 \* 1024;/);
+    it('01.1  the helper is declared once, at the scope of its module, and seven places of core/server.js call it (#B1209: the two control bodies)', function () {
+        var helper = stripComments(fs.readFileSync(HELPER_SRC, 'utf8'));
+        assert.equal(countOf(helper, LF + DECL), 1);
+        assert.equal(countOf(active, 'drainAfterAnswer('), 7);
+        assert.match(helper, /\nvar DRAIN_AFTER_ANSWER_MS\s*= 2000;/);
+        assert.match(helper, /\nvar DRAIN_ANSWER_WAIT_MS\s*= 30000;/);
+        assert.match(helper, /\nvar DRAIN_AFTER_ANSWER_BYTES\s*= 8 \* 1024 \* 1024;/);
     });
 
     it("01.2  the multipart refusals' stop drains when there is no HTTP/2 stream to close", function () {
@@ -88,7 +93,7 @@ describe('01 - #B1208 source pins (comment-stripped)', function () {
 });
 
 // ─── 02 — the helper, on stand-ins ────────────────────────────────────────────
-describe('02 - #B1208 drainAfterAnswer (extracted from core/server.js), on stand-ins', function () {
+describe('02 - #B1208 drainAfterAnswer (extracted from core/server.drain-after-answer.js), on stand-ins', function () {
     var MS = 60, BYTES = 1000, WAIT = 400, make;
     before(function () { make = lift(); });
 
