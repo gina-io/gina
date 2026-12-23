@@ -52,7 +52,7 @@ MVC framework for Node.js and Bun with built-in HTTP/2, multi-bundle architectur
 | TypeScript & ESM | Typed public surface (shipped `.d.ts`), `bundle:types` generates entity types from DTOs, dual CJS / ESM exports |
 | Hot reload | WatcherService evicts `require.cache` only on file change — zero per-request overhead in dev |
 | K8s ready | `gina-container`, `gina-init`, SIGTERM drain, JSON stdout logging |
-| Container tooling | `image:build` synthesizes an OCI image (buildah), `image:run` / `container:ps` / `container:stop` (podman) — local or over SSH |
+| Container tooling | `image:build` synthesizes an OCI image (buildah), `image:run` / `container:ps` / `container:logs` / `container:stop` / `container:rm` (podman) — local or over SSH |
 | Dependency injection | Mockable connectors and config for unit testing |
 | Runtime | Node.js 22–26, or **Bun** (`bun add -g gina`) — install + boot validated end-to-end by a CI Bun smoke, and the unit suite runs under `bun test` in CI behind an expected-failures gate |
 

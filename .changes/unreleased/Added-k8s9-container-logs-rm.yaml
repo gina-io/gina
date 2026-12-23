@@ -1,0 +1,3 @@
+kind: Added
+body: '`gina container:logs <name|id>` prints the log of a container on the container host, running or exited, so a container that failed at boot can say why: its stdout goes to stdout, its stderr to stderr. `--tail=<n>` keeps the last lines, `--follow` prints until the container ends and leaves nothing running on the host when it is interrupted, and `--stream` writes one JSON object per line, the frames of `image:run --stream`. `gina container:rm <name|id>` removes one container; a running one needs `--force`, and a name that does not exist is always an error (#K8s9).'
+time: 2026-12-23T11:12:30+01:00

@@ -765,6 +765,42 @@ function containerHostSpawn(host, argv, binary) {
 }
 
 /**
+ * Builds the `{ command, args }` for a podman command that FOLLOWS (`podman logs
+ * --follow`) and must not outlive the gina process that started it.
+ *
+ * Ending the local ssh does not end the remote command: sshd leaves it running
+ * until its next write fails, so the log of a quiet container keeps a `podman
+ * logs` process on the host (measured, podman 5.8.11 over ssh). Here podman runs
+ * beside a watcher that reads the shell's stdin: the caller keeps that stdin
+ * open, and when it closes — gina exited, or was killed, or the connection went
+ * away — the watcher ends podman. No signal handler is needed, so SIGKILL is
+ * covered too. A podman that ends by itself ends the watcher, and its exit code
+ * is the shell's.
+ *
+ * The same script serves both hosts: natively it is `sh`'s own argument, over ssh
+ * it is single-quoted, because the remote shell splits what ssh sends it. It
+ * therefore holds no single quote, and every token of `argv` must be gated
+ * ({@link isValidContainerToken}, digits) before it reaches here.
+ *
+ * @function containerHostFollowSpawn
+ * @param {ContainerHost} host - A resolved descriptor from {@link resolveContainerHost}
+ * @param {string[]}      argv - The podman argv, e.g. `['logs', '--follow', '745903c26735']`
+ * @returns {{command: string, args: string[]}} The spawn command + args; start it
+ *   with a piped stdin and leave that pipe open
+ * @throws {Error} When `host.mode` is neither 'native' nor 'ssh'
+ *
+ * @example
+ * var s     = containerHostFollowSpawn(host, ['logs', '--follow', '745903c26735']);
+ * var child = spawn(s.command, s.args, { stdio: ['pipe', 1, 2] });
+ */
+function containerHostFollowSpawn(host, argv) {
+    var script = 'exec 3<&0; podman ' + argv.join(' ') + ' & p=$!; ' +
+        '(cat <&3 >/dev/null; kill $p) >/dev/null 2>&1 & w=$!; ' +
+        'wait $p; rc=$?; kill $w 2>/dev/null; exit $rc';
+    return containerHostSpawn(host, ['-c', (host && host.mode === 'ssh') ? "'" + script + "'" : script], 'sh');
+}
+
+/**
  * Normalises `buildah images --json` output into one row per image name (a
  * multi-tagged image yields one row per tag; an untagged image yields a single
  * `<none>:<none>` row). Tolerates empty stdout, a bare `null`, or a non-array
@@ -1171,6 +1207,49 @@ function parseInspectState(stdout) {
     };
 }
 
+/**
+ * Reads what `container:logs` and `container:rm` need to know about ONE container
+ * out of `podman container inspect <target>` stdout: who it is, the state it is
+ * in, how it ended, and where its log goes.
+ *
+ * Two readings differ from {@link parseInspectState}, which serves a container
+ * that has just been stopped:
+ *  - `exitCode` is null unless the container has ended. podman answers 0 for a
+ *    running container and for one that never started (measured, podman 5.8.11),
+ *    and that 0 would read as a clean exit.
+ *  - no container in the document is null, not an object of nulls: podman prints
+ *    `[]` for a missing name.
+ *
+ * @function parseContainerState
+ * @param {string} stdout - Raw stdout of `podman container inspect <target>`
+ * @returns {{id: string, name: (string|null), state: (string|null), exitCode: (number|null), logDriver: (string|null)}|null}
+ *   `state` is podman's own name: created, initialized, running, paused, stopping,
+ *   stopped, exited, removing
+ *
+ * @example
+ * parseContainerState('[{"Id":"745903c26735...","Name":"demo","State":{"Status":"exited","ExitCode":1},"HostConfig":{"LogConfig":{"Type":"k8s-file"}}}]');
+ * // { id: '745903c26735', name: 'demo', state: 'exited', exitCode: 1, logDriver: 'k8s-file' }
+ * @example
+ * parseContainerState('[]'); // null — no such container
+ */
+function parseContainerState(stdout) {
+    var base = parseInspectState(stdout);
+    if (!base.id) return null;
+
+    var doc = JSON.parse(String(stdout).trim());
+    if (Array.isArray(doc)) doc = doc[0];
+
+    var state     = (doc.State && doc.State.Status) ? String(doc.State.Status) : null;
+    var logConfig = (doc.HostConfig && doc.HostConfig.LogConfig) || {};
+    return {
+        id        : base.id,
+        name      : base.name,
+        state     : state,
+        exitCode  : (state === 'exited' || state === 'stopped') ? base.exitCode : null,
+        logDriver : logConfig.Type ? String(logConfig.Type) : null
+    };
+}
+
 module.exports = {
     DEFAULTS             : DEFAULTS,
     computePorts         : computePorts,
@@ -1185,6 +1264,7 @@ module.exports = {
     resolveContainerHost : resolveContainerHost,
     buildOneShot         : buildOneShot,
     containerHostSpawn   : containerHostSpawn,
+    containerHostFollowSpawn : containerHostFollowSpawn,
     parseImagesJson      : parseImagesJson,
     parseHumanSize       : parseHumanSize,
     isValidImageRef      : isValidImageRef,
@@ -1193,5 +1273,6 @@ module.exports = {
     parseExposedPorts    : parseExposedPorts,
     composeEnvLines      : composeEnvLines,
     parsePsJson          : parsePsJson,
-    parseInspectState    : parseInspectState
+    parseInspectState    : parseInspectState,
+    parseContainerState  : parseContainerState
 };

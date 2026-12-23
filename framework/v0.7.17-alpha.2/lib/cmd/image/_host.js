@@ -7,9 +7,9 @@ var spawnSync = require('child_process').spawnSync;
 /**
  * Shared IMPURE container-host resolution preamble for the image/container
  * command families (`image:build` / `image:list` / `image:rm` / `image:run`,
- * `container:ps` / `container:stop`). Every handler resolves the SAME host
- * through the same precedence, so a `container:*` verb always acts on the host
- * `image:build` builds onto.
+ * `container:ps` / `container:stop` / `container:logs` / `container:rm`). Every
+ * handler resolves the SAME host through the same precedence, so a `container:*`
+ * verb always acts on the host `image:build` builds onto.
  *
  * Impure by design — it reads the injected `getEnvVar` / `GINA_HOMEDIR`
  * globals and probes the local buildah binary — which is why it lives here
@@ -152,9 +152,70 @@ function runUnavailableReason(host, hostLabel, verb) {
     return reason + '; ' + verb + ' needs podman + conmon';
 }
 
+/**
+ * Reads ONE container on the resolved host before `container:logs` / `container:rm`
+ * act on it, or says why it cannot be read.
+ *
+ * It asks `podman container inspect`, never `podman inspect`: the latter also
+ * answers for an image, a volume, a network or a pod of that name. And it is what
+ * tells a wrong name apart: `podman rm --force <missing>` exits 0 and prints
+ * nothing (measured, podman 5.8.11).
+ *
+ * The caller has already gated `target`.
+ *
+ * @function inspectContainer
+ * @param {object} host      - The resolved host descriptor
+ * @param {string} hostLabel - 'native' or the ssh descriptor
+ * @param {string} target    - The (already gated) container name or id
+ * @param {string} verb      - The command that needs it, e.g. 'container:logs'
+ * @returns {{container: object}|{reason: string}} The container (see
+ *   `lib/image-build.parseContainerState`), or the user-facing reason
+ *
+ * @example
+ * var found = hostUtil.inspectContainer(host, 'ssh://build@lin', 'demo', 'container:rm');
+ * if (found.reason) return fail(found.reason);
+ * found.container.state; // 'exited'
+ */
+function inspectContainer(host, hostLabel, target, verb) {
+    var imageBuild = lib.imageBuild;
+    var cmd = imageBuild.containerHostSpawn(host, ['container', 'inspect', target], 'podman');
+    var res = spawnSync(cmd.command, cmd.args, { encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 });
+
+    if (res.error && res.error.code === 'ENOENT') {
+        return { reason: runUnavailableReason(host, hostLabel, verb) };
+    }
+    if (res.error) {
+        return { reason: 'could not read `' + target + '` on ' + hostLabel + ' — ' + (res.error.message || res.error) };
+    }
+    if (res.status !== 0) {
+        var errTail = String(res.stderr || '').trim();
+        if (/no such container|no container with/i.test(errTail)) {
+            return { reason: 'no such container `' + target + '` on ' + hostLabel + ' (see `gina container:ps --all`)' };
+        }
+        if (isRunIncapable(res.status, errTail)) {
+            return { reason: runUnavailableReason(host, hostLabel, verb) };
+        }
+        var reason = 'could not read `' + target + '` on ' + hostLabel + ' (exit ' + res.status + ')';
+        if (host.mode === 'ssh' && /Host key verification failed/.test(errTail)) {
+            reason += ' — the host key is not trusted yet: run `ssh ' + host.parsed.sshTarget + '` once to accept it, then retry';
+        } else if (errTail) {
+            reason += ' — ' + errTail.split('\n').slice(-3).join(' | ');
+        }
+        return { reason: reason };
+    }
+
+    // The caller hands this id back to the host, through a shell: it is gated like any token.
+    var container = imageBuild.parseContainerState(res.stdout);
+    if (!container || !imageBuild.isValidContainerToken(container.id)) {
+        return { reason: 'could not read `' + target + '` on ' + hostLabel + ' — podman answered without a usable container id' };
+    }
+    return { container: container };
+}
+
 module.exports = {
     getSettingsContainerHost : getSettingsContainerHost,
     resolveHost              : resolveHost,
     isRunIncapable           : isRunIncapable,
-    runUnavailableReason     : runUnavailableReason
+    runUnavailableReason     : runUnavailableReason,
+    inspectContainer         : inspectContainer
 };

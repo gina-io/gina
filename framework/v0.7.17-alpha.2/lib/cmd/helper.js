@@ -581,7 +581,7 @@ function CmdHelper(cmd, client, debug) {
                 // would be meaningless. Anchored to each task so `project:rm`
                 // keeps its own project requirement. (`image:list` needs no
                 // entry — it rides the general `:list` exemption.)
-                if (!/\:list$/.test(cmd.task) && !/^project\:status$/.test(cmd.task) && !/^image\:rm$/.test(cmd.task) && !/^image\:run$/.test(cmd.task) && !/^container\:(ps|stop)$/.test(cmd.task)) {// ignore this cases ( project:status is all-projects like project:list )
+                if (!/\:list$/.test(cmd.task) && !/^project\:status$/.test(cmd.task) && !/^image\:rm$/.test(cmd.task) && !/^image\:run$/.test(cmd.task) && !/^container\:(ps|stop|logs|rm)$/.test(cmd.task)) {// ignore this cases ( project:status is all-projects like project:list )
                     var folder = new _(process.cwd()).toArray().last();
 
                     if (isDefined('project', folder)) {
