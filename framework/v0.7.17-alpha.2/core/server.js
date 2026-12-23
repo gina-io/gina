@@ -3494,7 +3494,8 @@ function Server(options) {
             if ( typeof(instance._cached) == 'undefined' ) {
                 instance._cached = new Map();
                 // Tag with LRU cap so all Cache instances pointing at this Map share the same limit.
-                // Reads server.cache.maxEntries from env.json; defaults to 1000. Set to 0 to disable.
+                // Reads server.cache.maxEntries from env.json; defaults to 1000. A value of 0 or less is
+                // ignored and the default applies: the cap cannot be turned off (#B787).
                 var _cacheConf = self.conf[self.appName][self.env].server.cache;
                 instance._cached._maxEntries = ( _cacheConf.maxEntries > 0 ) ? ~~(_cacheConf.maxEntries) : 1000;
             }

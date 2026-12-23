@@ -1,0 +1,3 @@
+kind: Fixed
+body: 'The comment on `server.cache.maxEntries` in the settings template that `gina project:add` copies said that `0` means no limit, and the server''s own comment said that `0` turns the limit off. Neither was true: a value of `0` or less is ignored and the default of 1000 entries applies, as the settings reference says. Both comments now say so; the behaviour is unchanged (#B787).'
+time: 2026-12-22T02:55:00+01:00
