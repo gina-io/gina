@@ -334,7 +334,8 @@ function ModelUtil() {
      * entry key, and `database` is the entry's `database`, or its `keyspace` when it
      * sets none (#B909), since the factory reads the entities from
      * `models/<database>/`. A failure while the models are built ends the boot
-     * (#B617).
+     * (#B617). An entry whose model is already registered for the bundle is counted
+     * without connecting it again (#B556).
      *
      * @param {string[]} bundles - the bundles of this process, the starting one first
      * @param {object} configuration - per bundle and env: `configuration[bundle][env]`,
@@ -368,8 +369,11 @@ function ModelUtil() {
 
                 var models = connectors;
 
+                // #B556 — this warning read `connector`, a name declared nowhere in this scope (a
+                // ReferenceError had it run). It cannot run: `connectors` above is the entry list
+                // `|| undefined`, so it is truthy here. It names the bundle, the one value in scope.
                 if ( !models || typeof(models) == 'undefined' ) {
-                    console.warn('no models attached to connector '+ connector);
+                    console.warn('no models attached to bundle '+ bundle);
                 }
 
                 // Count only actual connector entries (skip annotations like $schema)
@@ -516,7 +520,10 @@ function ModelUtil() {
                     if (typeof(models[c]) != 'object' || models[c] === null) continue;
 
                     if ( modelObject && typeof(modelObject[c]) != 'undefined' ) {
-                        done(connector, modelConnectors)
+                        // #B556 — an entry whose model is already registered for this bundle is
+                        // counted by its name, `c`. This read `connector`, declared nowhere here: the
+                        // call threw a ReferenceError and the boot's callback never ran.
+                        done(c, modelConnectors)
                     } else {
                         //e.g. var apiModel    = new Model(config.bundle + "/api");
                         // => var apiModel = getContext('apiModel')
