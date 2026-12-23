@@ -23,5 +23,6 @@
   "--temperature",
   "--stream",
   "--raw",
-  "--connect"
+  "--connect",
+  "--audit-level"
 ]

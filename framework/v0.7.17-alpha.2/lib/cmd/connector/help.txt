@@ -44,6 +44,10 @@
     test <connector> @<project>  Probe one connector (shared / merged view).
     test <connector> <bundle> @<project>
                                  Probe one connector as <bundle> sees it.
+    audit @<project>             Run npm's audit and report the known
+                                 vulnerabilities of the connector drivers.
+                                 Exit non-zero at or above --audit-level, or
+                                 when the audit could not run.
     help                         Show this message.
 
   Options (list):
@@ -183,6 +187,13 @@
     --format=json                Emit the machine-readable readiness report
                                  instead of the human-readable text.
 
+  Options (audit):
+
+    --audit-level=<level>        Lowest severity that fails: info, low,
+                                 moderate, high (default) or critical.
+    --format=json                Emit the machine-readable report instead of
+                                 the human-readable text.
+
   Output columns (list, text mode):
 
     [ ok ]  driver installed, or built-in (node:sqlite).
@@ -295,6 +306,14 @@
     `connector:infer`, a detached CLI sees only its own environment, not
     secrets a supervisor injects at bundle start.
 
+    `connector:audit` runs `npm audit --json` in the project (npm contacts its
+    registry) and keeps what reaches a driver declared in connectors.json: its
+    own advisories and those of its dependencies, each with the path to it. npm
+    audits the lockfile: a driver installed without a lockfile entry is NOT
+    AUDITED, and fails. An audit that could not run exits 1 with the reason and
+    never reads as a clean project. Only npm's audit is read: a Bun, pnpm or
+    Yarn project is told which command to run instead.
+
     `connectors.json` files are parsed with `//` and `/* */` comment
     tolerance. `connector:add`, `connector:rm`, and `connector:migrate`
     preserve any comment header above the first `{`, but mid-body
@@ -370,3 +389,6 @@
     gina connector:test claude @myproject --connect                    Add the live probe (ai: models.list, zero tokens)
     gina connector:test                                                Validate every connector in every registered project
 
+    gina connector:audit @myproject                                    Known vulnerabilities of the connector drivers (fails on high and critical)
+    gina connector:audit @myproject --audit-level=moderate             Fail on moderate too
+    gina connector:audit @myproject --format=json                      Machine-readable report for CI
