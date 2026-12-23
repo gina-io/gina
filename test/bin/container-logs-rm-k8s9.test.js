@@ -1,5 +1,8 @@
 /**
- * #K8s9 — `gina container:logs` and `gina container:rm`, through the real bin/cli.
+ * #K8s9 — `gina container:logs` and `gina container:rm`, through the real bin/gina.
+ *
+ * bin/gina, not bin/cli: from a folder named `gina`, as on CI, bin/cli run directly also starts the
+ * log listener, which prints a line of its own on stdout. The command a user types does not.
  *
  * No container host is reached. GINA_CONTAINER_HOST names an ssh host, and two stubs stand first
  * on PATH:
@@ -28,7 +31,7 @@ var { describe, it, before, after, beforeEach, afterEach } = require('node:test'
 var assert = require('node:assert/strict');
 
 var GINA_ROOT = path.resolve(__dirname, '..', '..');
-var CLI       = path.join(GINA_ROOT, 'bin', 'cli');
+var CLI       = path.join(GINA_ROOT, 'bin', 'gina');
 
 var TMP      = fs.mkdtempSync(path.join(os.tmpdir(), 'container-logs-rm-k8s9-'));
 var HOME     = path.join(TMP, 'home');
@@ -119,7 +122,7 @@ function isolatedEnv() {
 }
 
 /**
- * Runs bin/cli to its end.
+ * Runs bin/gina to its end.
  *
  * @inner
  * @param {string[]} args - CLI arguments, e.g. ['container:logs', 'demo']
@@ -131,7 +134,7 @@ function run(args) {
 }
 
 /**
- * Starts bin/cli without waiting for it. Whatever a test leaves running is ended after it, so a
+ * Starts bin/gina without waiting for it. Whatever a test leaves running is ended after it, so a
  * gina that hangs fails its test instead of holding the whole file.
  *
  * @inner
