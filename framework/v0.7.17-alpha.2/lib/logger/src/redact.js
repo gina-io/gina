@@ -35,8 +35,12 @@
  * credential are the same regex class, so no default can tell them apart —
  * a bundle whose credentials are opaque path segments adds one pattern.
  *
- * Every default is linear (no nested quantifiers): measured 0.9 µs per access
- * line and 11 ms across five 200 KB adversarial inputs. Consumer-supplied
+ * Every default is linear: measured 0.9 µs per access line, and under 0.5 ms
+ * on 64 KB runs of repeated units (`test/lib/logger-redact-userinfo-b1210.test.js`
+ * holds every rule to it). Having no nested quantifier is not enough: a rule
+ * that can START at many places of one run, and reads the rest of the run from
+ * each of them, takes a time that grows with the square of the length. The
+ * `userinfo` rule did, up to 0.7.16 (#B1210). Consumer-supplied
  * patterns are compiled at config load and refused when invalid or when they
  * match the empty string; their backtracking behaviour is the consumer's.
  *
@@ -111,7 +115,14 @@ var DEFAULT_RULES = Object.freeze([
     // JSON Web Tokens: header.payload.signature, both leading segments are base64url of `{"`.
     { name: 'jwt',       pattern: '(?<![\\w-])eyJ[\\w-]{10,}\\.eyJ[\\w-]{10,}\\.[\\w-]{10,}(?![\\w-])', flags: 'g',  replacement: MARKER },
     // RFC 3986 userinfo: scheme://user:PASSWORD@host — keeps the user, masks the password.
-    { name: 'userinfo',  pattern: '(\\b[a-z][a-z0-9+.-]*:\\/\\/[^\\/\\s:@]+:)[^\\/\\s@]+@',           flags: 'gi', replacement: '$1' + MARKER + '@' },
+    // #B1210 — the rule started at the scheme. In a run such as `a.a.a.` a word boundary stands before every
+    // letter, so each letter read the rest of the run and found no `://`: a 16 KB URL took 70 ms on each record
+    // that carried it. It now starts at `://`, which a run holds only once per URL: the scheme is kept as
+    // written either way. The `\b` also missed a scheme that follows a digit, `_` or an encoded byte
+    // (`%2Fhttps://…`), and the user was required, so `redis://:PASSWORD@host` was printed: both are masked now.
+    // Replaced line, kept for reference:
+    // { name: 'userinfo',  pattern: '(\\b[a-z][a-z0-9+.-]*:\\/\\/[^\\/\\s:@]+:)[^\\/\\s@]+@',           flags: 'gi', replacement: '$1' + MARKER + '@' },
+    { name: 'userinfo',  pattern: '(:\\/\\/[^\\/\\s:@]*:)[^\\/\\s@]+@',                                flags: 'gi', replacement: '$1' + MARKER + '@' },
     // `Bearer <token>` — 20+ token chars so prose ("Bearer authentication") stays untouched.
     { name: 'bearer',    pattern: '(\\bBearer\\s+)[A-Za-z0-9._~+\\/=-]{20,}',                          flags: 'g',  replacement: '$1' + MARKER },
     // `Basic <base64>` — 16+ chars, same reason.
