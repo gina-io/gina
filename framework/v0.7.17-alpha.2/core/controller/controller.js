@@ -3961,6 +3961,11 @@ function SuperController(options) {
      * carried to a third party, so the flag is ignored for the absolute form. If the
      * target already carries a query the incoming one is appended with `&`.
      *
+     * A [ url ] without a scheme (`"url": "web-echo"`) gets the request's scheme (#B503): over
+     * HTTP/2 Node's own `req.scheme`; over HTTP/1.1, which has none, the client-facing scheme of a
+     * proxied request (its `_ginaProxyHostname`, #B367), else the bundle's `server.scheme`. Up to
+     * 0.7.16 HTTP/1.1 answered `Location: undefined://web-echo`.
+     *
      *
      * 2) By calling this.redirect(rule, [ignoreWebRoot]):
      * ------------------------------------------------
@@ -4312,7 +4317,20 @@ function SuperController(options) {
                     path = hostname + path;
                 }
             } else if (url && !path) {
-                path = ( (/\:\/\//).test(url) ) ? url : req.scheme + '://' + url;
+                // #B503 — Node sets `req.scheme` on an HTTP/2 request only (from `:scheme`), so over HTTP/1.1 a
+                // `param.url` without a scheme answered `Location: undefined://<url>`. When it is unset, a proxied
+                // request takes the client-facing scheme gina already derived for it (#B367: x-forwarded-proto when
+                // it reads http or https, else the proxy scheme, else server.scheme), a direct one the bundle's
+                // server.scheme. HTTP/2, and a `req.scheme` the application set, are unchanged.
+                // was: path = ( (/\:\/\//).test(url) ) ? url : req.scheme + '://' + url;
+                var _urlScheme = req.scheme;
+                if ( !_urlScheme ) {
+                    var _slotHostname = ( local.req && local.req._ginaIsProxyHost === true ) ? local.req._ginaProxyHostname : null;
+                    _urlScheme = ( typeof(_slotHostname) == 'string' && /^https?:\/\//.test(_slotHostname) )
+                        ? _slotHostname.split(':')[0]
+                        : local.options.conf.server.scheme;
+                }
+                path = ( (/\:\/\//).test(url) ) ? url : _urlScheme + '://' + url;
 
                 if (/\@/.test(path)) {
                     // #B152 — same re-point as the getUrl filters: the route object
