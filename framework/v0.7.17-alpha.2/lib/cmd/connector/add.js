@@ -113,7 +113,8 @@ function Add(opt, cmd) {
      * checked in this order; the first match wins; npm is the default
      * fallback when no lockfile is found. The `add` field names the install
      * subcommand for each manager (`npm install` / `yarn add` / `pnpm add` /
-     * `bun add`).
+     * `bun add`). Bun has two lockfiles: the binary `bun.lockb`, and the text
+     * `bun.lock` that current versions write (#B1214).
      *
      * @inner
      * @constant
@@ -121,6 +122,7 @@ function Add(opt, cmd) {
      */
     var PACKAGE_MANAGERS = [
         { pm: 'bun',  lockfile: 'bun.lockb',         add: 'add' },
+        { pm: 'bun',  lockfile: 'bun.lock',          add: 'add' },
         { pm: 'pnpm', lockfile: 'pnpm-lock.yaml',    add: 'add' },
         { pm: 'yarn', lockfile: 'yarn.lock',         add: 'add' },
         { pm: 'npm',  lockfile: 'package-lock.json', add: 'install' }

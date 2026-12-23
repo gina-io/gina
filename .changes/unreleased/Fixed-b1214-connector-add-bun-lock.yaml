@@ -1,0 +1,3 @@
+kind: Fixed
+body: '`gina connector:add --install` did not recognise the text lockfile `bun.lock`, the one that current versions of Bun write, so it ran `npm install` in a Bun project. It now runs `bun add` there, as it already did beside the older `bun.lockb` (#B1214).'
+time: 2026-12-23T15:01:52+01:00

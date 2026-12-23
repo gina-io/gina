@@ -99,7 +99,7 @@
                                  "write entry, print hint".
                                  Package manager is detected by probing
                                  lockfiles in this order: bun.lockb →
-                                 pnpm-lock.yaml → yarn.lock →
+                                 bun.lock → pnpm-lock.yaml → yarn.lock →
                                  package-lock.json. npm is the fallback
                                  when no lockfile is present.
                                  Install range resolution order:
