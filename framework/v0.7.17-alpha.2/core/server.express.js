@@ -24,12 +24,17 @@
  * an out-of-range major logs a loud warning at engine construction and
  * boots anyway).
  *
+ * **TLS credentials (#B1103):** the key and certificate are read only when
+ * `options.scheme` is https, as in `server.isaac.js`; when they cannot be read
+ * the engine logs « You are trying to start a secured server (https) without
+ * sufficient credentials » with the read error, and the process exits 1.
+ *
  * @class ServerEngineClass
  * @constructor
  * @param {object} options - Server configuration
  * @param {object} options.credentials - TLS/SSL credential paths
- * @param {string} options.credentials.privateKey - Path to the private key file
- * @param {string} options.credentials.certificate - Path to the certificate file
+ * @param {string} options.credentials.privateKey - Path to the private key file (read only when `options.scheme` is https, #B1103)
+ * @param {string} options.credentials.certificate - Path to the certificate file (read only when `options.scheme` is https, #B1103)
  * @param {string} [options.credentials.ca] - Path to the CA bundle file
  * @param {string} [options.credentials.passphrase] - PEM passphrase
  * @param {string} options.protocol - Protocol string (e.g. 'http/1.1', 'http/2')
@@ -185,10 +190,31 @@ function queryAccessorDescriptor(appRequest) {
 
 function ServerEngineClass(options) {
 
-    const credentials = {
-        key: fs.readFileSync(options.credentials.privateKey),
-        cert: fs.readFileSync(options.credentials.certificate)
-    };
+    // #B1103 — read the TLS key and certificate only for an https scheme, and
+    // stop with the same error as server.isaac.js when they cannot be read.
+    // Only the two https branches below use them, and gina generates no
+    // certificate, so the unconditional read made a bundle serving plain http
+    // with no certificate on disk exit at boot (ENOENT on the private key);
+    // under https the failure printed a bare ENOENT, without the message the
+    // troubleshooting guide quotes.
+    // replaced:
+    // const credentials = {
+    //     key: fs.readFileSync(options.credentials.privateKey),
+    //     cert: fs.readFileSync(options.credentials.certificate)
+    // };
+    const credentials = {};
+    if ( /https/.test(options.scheme) ) {
+        try {
+            credentials.key  = fs.readFileSync(options.credentials.privateKey);
+            credentials.cert = fs.readFileSync(options.credentials.certificate);
+        } catch(err) {
+            var _credMsg = 'You are trying to start a secured server (https) without sufficient credentials: check your `server settings`\n'+ err.stack;
+            console.emerg(_credMsg);
+            // Guarantee the reason survives process.exit() on an async pipe (e.g. bin/gina-container).
+            try { fs.writeSync(2, _credMsg + '\n'); } catch (_e) { /* best-effort */ }
+            process.exit(1)
+        }
+    }
 
     var local = {};
 
