@@ -7,16 +7,20 @@ const {spawn}       = require('child_process');
 
 var CmdHelper   = require('./../helper');
 var psTitles    = require('./inc/ps-titles');
+var fmt         = lib.cmdStatusFormat;
 var console     = lib.logger;
 /**
  * @module gina/lib/cmd/framework/status
  */
 /**
- * Displays the running status of the Gina framework and its versions.
+ * Displays the running status of the Gina framework and its versions, then the
+ * bundles running and their count (#B1213).
  *
  * Usage:
  *  gina framework:status
  *  gina status
+ *  gina --status
+ *  gina -t
  *
  * @class Status
  * @constructor
@@ -115,7 +119,9 @@ function Status(opt, cmd) {
     }
 
     /**
-     * Reads PID files and prints running framework versions to the logger. On
+     * Reads PID files and prints running framework versions to the logger, then
+     * the bundles running and their count, read from the same run directory
+     * whether the framework runs or not (#B1213). On
      * macOS and Linux a pid is running when `process.kill(pid, 0)` succeeds or
      * fails with EPERM; any other pid file is removed.
      * @inner
@@ -181,13 +187,44 @@ function Status(opt, cmd) {
         }
 
 
+        // #B1213 — the bundles running and their count, from the same run directory.
+        // Bundles are detached processes that outlive `framework:stop`, so they are
+        // listed whether the framework runs or not.
+        var bundlesLog = formatRunningBundles( fmt.listRunningBundles(GINA_RUNDIR) );
+
         if ( runningVersions.length > 0 ) {
-            console.log(runningLog);
+            // was: console.log(runningLog);
+            console.log(runningLog + bundlesLog);
             return end()
         }
 
-        console.log('Gina is not running');
+        // was: console.log('Gina is not running');
+        console.log('Gina is not running\n' + bundlesLog);
         end();
+    }
+
+    /**
+     * Formats the bundles running: a count line, then one line per bundle
+     * (`<bundle>@<project>` padded as `framework:stop` prints them, then its pid).
+     *
+     * @inner
+     * @private
+     * @param {Array<{bundle: string, project: string, pid: number}>} list - From lib.cmdStatusFormat.listRunningBundles()
+     * @returns {string} The lines, without a trailing newline
+     *
+     * @example
+     * formatRunningBundles([{ bundle: 'api', project: 'shop', pid: 4242 }]);
+     * // '1 bundle(s) running:\n    api@shop                 pid 4242'
+     */
+    var formatRunningBundles = function(list) {
+        if ( !list.length ) {
+            return '0 bundle(s) running';
+        }
+        var str = list.length +' bundle(s) running:';
+        for (var i = 0, len = list.length; i < len; i++) {
+            str += '\n    '+ fmt.pad(list[i].bundle +'@'+ list[i].project, 24) +' pid '+ list[i].pid;
+        }
+        return str;
     }
 
     /**

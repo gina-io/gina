@@ -9,6 +9,8 @@
         "--restart" : "restart",
         "-v" : "version",
         "--version" : "version",
+        "-t" : "status",
+        "--status" : "status",
         "-ln" : "link",
         "--link" : "link",
         "--link-node-modules": "link-node-modules"

@@ -17,6 +17,8 @@ Gina is a MVC & Events Driven Framework that allows you to create.
 
 **-h**, **--help**			   Prints.
 
+**-t**, **--status**			Prints the running framework versions, then the bundles running and their count.
+
 ## ASSETICS
 env
 framework

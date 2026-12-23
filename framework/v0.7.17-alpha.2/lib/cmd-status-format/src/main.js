@@ -11,7 +11,7 @@
  *
  * Shared run-state / port display primitives for the bundle- and project-level
  * CLI status commands (`bundle:list`, `service:list`, `bundle:status`,
- * `project:status`). Each of those handlers previously carried its own
+ * `project:status`, and `framework:status` for its bundle list). Each of those handlers previously carried its own
  * byte-identical copy of `pad`, `pickPreferredPort`, and `readPidfile`; this
  * module is the single source of truth.
  *
@@ -135,8 +135,59 @@ var readPidfile = function(runDir, bundleName, projectName) {
     }
 };
 
+/**
+ * Lists the bundles running from the run directory: every `<bundle>@<project>.pid`
+ * file whose pid is alive (liveness through {@link readPidfile}, so no process
+ * listing and no process title is read: a bundle running on Bun counts too).
+ * Framework-daemon pid files (`gina-*`), hidden files, files that do not end in
+ * `.pid` and names without a `<bundle>@<project>` shape are skipped; a missing
+ * or unreadable run directory lists nothing. The result is sorted by
+ * `<bundle>@<project>`, so the output does not depend on the directory order.
+ * `framework:status` prints it (#B1213); `framework:stop` walks the run
+ * directory the same way to name the bundles that outlive it.
+ *
+ * @memberof module:gina/lib/cmd-status-format
+ * @param   {string} runDir - Directory holding the pidfiles (e.g. ~/.gina/run)
+ * @returns {Array<{bundle: string, project: string, pid: number}>} live bundles
+ *
+ * @example
+ * var running = lib.cmdStatusFormat.listRunningBundles(GINA_RUNDIR);
+ * // [ { bundle: 'api', project: 'myproject', pid: 12345 } ]
+ */
+var listRunningBundles = function(runDir) {
+    var out   = [];
+    var files = [];
+    try {
+        files = fs.readdirSync(runDir);
+    } catch (e) {
+        // No run directory yet: nothing is running.
+        return out;
+    }
+    files.sort();
+    for (var i = 0, len = files.length; i < len; i++) {
+        var file = files[i];
+        if ( /^\./.test(file) || !/\.pid$/.test(file) || /^gina\-/.test(file) ) {
+            continue;
+        }
+        var base = file.replace(/\.pid$/, '');
+        var at   = base.lastIndexOf('@');
+        if ( at < 1 || at === base.length - 1 ) {
+            continue;
+        }
+        var bundle   = base.substring(0, at);
+        var project  = base.substring(at + 1);
+        var runState = readPidfile(runDir, bundle, project);
+        if ( !runState.running ) {
+            continue;
+        }
+        out.push({ bundle: bundle, project: project, pid: runState.pid });
+    }
+    return out;
+};
+
 module.exports = {
-    pad               : pad,
-    pickPreferredPort : pickPreferredPort,
-    readPidfile       : readPidfile
+    pad                : pad,
+    pickPreferredPort  : pickPreferredPort,
+    readPidfile        : readPidfile,
+    listRunningBundles : listRunningBundles
 };

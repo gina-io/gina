@@ -1,0 +1,3 @@
+kind: Fixed
+body: '`gina --status` and `gina -t`, which `gina help` lists, answered « gina: ''framework:-t'' is not a valid command. » and exited 1: no alias mapped them. Both now run `framework:status`, which also prints the bundles running and their count (« N bundle(s) running », then each `<bundle>@<project>` with its pid), whether the framework runs or not (#B1213).'
+time: 2026-12-22T04:37:59+01:00
