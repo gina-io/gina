@@ -3958,7 +3958,8 @@ function SuperController(options) {
      *
      * Only a LOCAL target inherits the query. An absolute [ url ] names another origin,
      * and forwarding the caller's parameters there would disclose whatever the query
-     * carried to a third party, so the flag is ignored for the absolute form. If the
+     * carried to a third party, so the flag is ignored for the absolute form, and for a
+     * [ path ] that starts with `//`, which names another host too (#B1212). If the
      * target already carries a query the incoming one is appended with `&`.
      *
      * A [ url ] without a scheme (`"url": "web-echo"`) gets the request's scheme (#B503): over
@@ -4389,6 +4390,10 @@ function SuperController(options) {
             // whose `?`-vs-`&` test must see the query appended here. On the wrong-method
             // (HEAD -> GET, 303) path both mechanisms fire, so the target carries the
             // query verbatim AND the `inheritedData` copy — redundant but consistent.
+            //
+            // #B1212 — a target that starts with `//` is protocol-relative: it names another
+            // host although it holds no `://`, so it is excluded like the absolute form.
+            if ( keepParams && (/^\/\//).test(path) ) { keepParams = false; }
             if ( keepParams && !(/\:\/\//).test(path) ) {
                 var _incomingUrl = local.req.originalUrl || local.req.url || '';
                 var _queryIndex  = _incomingUrl.indexOf('?');
