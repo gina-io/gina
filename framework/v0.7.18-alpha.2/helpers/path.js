@@ -196,7 +196,9 @@ function PathHelper() {
     }
 
     var toArray = function(self) {
-        var reg = new RegExp(/[,;/]/g);
+        // #B1234 — on `/` only: a folder name may hold a `,` or a `;`
+        // var reg = new RegExp(/[,;/]/g);
+        var reg = new RegExp(/\//g);
         //Last replace just in case. I hate Windows.
         //The first element will be the letter of the drive. Windows only.
         return (typeof(self.isWindowsStyle) != "undefined" && self.isWindowsStyle == true)
@@ -209,7 +211,8 @@ function PathHelper() {
             console.warn('Path.stringPathToArray(path): path is empty or wrong type.');
             return undefined
         }
-        var reg = new RegExp(/[,;/]/g);
+        // var reg = new RegExp(/[,;/]/g);
+        var reg = new RegExp(/\//g);
         var isWindowsStyle = (process.platform == "win32") ? true : false;
 
         var arr = (isWindowsStyle)
