@@ -68,12 +68,59 @@ var Cache  = require('../../cache/src/main');
 var VARIANT_SEGMENT_RE = /^v[0-9a-f]{32}$/;
 
 /**
+ * The longest request URL, in bytes, the `fs` strategy uses as a file name. A file name holds
+ * at most 255 bytes, `.html.meta` included.
+ *
+ * @inner
+ * @constant {number}
+ */
+var FS_URL_MAX = 240;
+
+/**
+ * What a request URL must not hold to be used as a file name: a back-slash or `//` (the path
+ * helper rewrites both), a `.` or `..` segment, a `,` or `;` before a `/` (a list in the query,
+ * not a folder name), a last segment `index` (the name of the URL ending with `/`), or the shape
+ * of a hashed name.
+ *
+ * @inner
+ * @constant {RegExp}
+ */
+var FS_URL_REFUSED_RE = /\\|\/\/|\/\.\.?(?:\/|$)|[,;][^]*\/|\/index$|^\/~[0-9a-f]{64}$/;
+
+/**
+ * The file name, without its extension, of a request URL in the `fs` strategy: one name per
+ * URL (on a disk that tells capitals apart), always inside the folder of its kind. An ordinary
+ * URL is its own name (`/index` added after a trailing slash). Any other URL, never decoded, is
+ * stored under `/~` + the SHA-256 of the URL (#B1233).
+ *
+ * @inner
+ * @param {string} url - Request URL (`req.originalUrl`), its query included.
+ * @returns {string} The name, starting with `/`.
+ *
+ * @example
+ * fsUrlName('/page?x=1');        // '/page?x=1'
+ * fsUrlName('/list/');           // '/list/index'
+ * fsUrlName('/page?x=/../home'); // '/~' + 64 hexadecimal characters
+ */
+function fsUrlName(url) {
+    if (
+        url.charAt(0) === '/'
+        && Buffer.byteLength(url) <= FS_URL_MAX
+        && !FS_URL_REFUSED_RE.test(url)
+    ) {
+        return url.endsWith('/') ? url + 'index' : url;
+    }
+    return '/~' + crypto.createHash('sha256').update(url).digest('hex');
+}
+
+/**
  * Build the on-disk paths for an `fs`-strategy entry. Single source of truth
  * shared by `set('fs')` (write) and the read-back (`has`/`get`), so the write
  * filename and the read-back filename can never drift.
  *
  * Layout: `<root>/<bundle>[/<token>][/<variant>]/<html|data><url>.<ext>`, trailing-slash
- * url → `.../index.<ext>`, resolved through the `_` PathObject global exactly
+ * url → `.../index.<ext>`, a URL that cannot be a file name → `.../~<sha256>.<ext>`
+ * ({@link fsUrlName}, #B1233), resolved through the `_` PathObject global exactly
  * as the pre-strategy code did. The release-namespace `token` (empty by
  * default) is a path segment under the bundle so a namespace change lands NEW
  * files in a fresh dir — old-namespace files are orphaned and, on read-back,
@@ -92,14 +139,16 @@ var VARIANT_SEGMENT_RE = /^v[0-9a-f]{32}$/;
 function fsPaths(root, token, bundle, kind, url, variant) {
     var sub = ( kind === 'data' ) ? '/data' : '/html';
     var ext = ( kind === 'data' ) ? '.json' : '.html';
-    if ( url.endsWith('/') ) {
-        url += 'index';
-    }
     var ns   = token ? ('/' + token) : '';
     // #B1132 — each variant of a URL has its own file: the segment is a directory under the
     // release namespace (a path segment by construction, see VARIANT_SEGMENT_RE).
     var vs   = ( variant && VARIANT_SEGMENT_RE.test(variant) ) ? ('/' + variant) : '';
-    var body = _(root + '/' + bundle + ns + vs + sub + url + ext, true);
+    // #B1233 — the URL is no longer used as it is: fsUrlName() gives each one its own name
+    // if ( url.endsWith('/') ) {
+    //     url += 'index';
+    // }
+    // var body = _(root + '/' + bundle + ns + vs + sub + url + ext, true);
+    var body = _(root + '/' + bundle + ns + vs + sub + fsUrlName(url) + ext, true);
     return { body: body, meta: body + '.meta' };
 }
 
