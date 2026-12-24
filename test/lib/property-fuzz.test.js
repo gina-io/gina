@@ -47,18 +47,18 @@ process.on('exit', function () { if (origError) console.error = origError; });
 
 describe('#S14 property 1 — safeDecodeURIComponent / safeDecodeURI never throw and return a string', function () {
     it('safeDecodeURIComponent returns a string for any input (incl. malformed %)', function () {
-        fc.assert(fc.property(fc.string(), function (s) {
+        return fc.assert(fc.property(fc.string(), function (s) {
             var out = safeDecodeURIComponent(s);
             return typeof out === 'string';
         }), OPTS);
     });
     it('safeDecodeURI returns a string for any input', function () {
-        fc.assert(fc.property(fc.string(), function (s) {
+        return fc.assert(fc.property(fc.string(), function (s) {
             return typeof safeDecodeURI(s) === 'string';
         }), OPTS);
     });
     it('round-trips an encoded component back to itself', function () {
-        fc.assert(fc.property(fc.string(), function (s) {
+        return fc.assert(fc.property(fc.string(), function (s) {
             return safeDecodeURIComponent(encodeURIComponent(s)) === s;
         }), OPTS);
     });
@@ -72,7 +72,7 @@ describe('#S14 property 1 — safeDecodeURIComponent / safeDecodeURI never throw
 
 describe('#S14 property 2 — formatDataFromString never throws and never pollutes (the #B588–#B592 / #B792 class)', function () {
     it('never throws on arbitrary urlencoded-shaped input', function () {
-        fc.assert(fc.property(fc.string(), function (body) {
+        return fc.assert(fc.property(fc.string(), function (body) {
             formatDataFromString(body);          // must not throw
             return true;
         }), OPTS);
@@ -80,7 +80,7 @@ describe('#S14 property 2 — formatDataFromString never throws and never pollut
     it('never throws on key=value pairs built from arbitrary tokens, values, and bracket paths', function () {
         var seg = fc.oneof(fc.string(), fc.constantFrom.apply(fc, PROTO_SEGMENTS), fc.constantFrom('0', '1', 'a', 'x'));
         var pair = fc.tuple(fc.array(seg, { minLength: 1, maxLength: 4 }), fc.string());
-        fc.assert(fc.property(fc.array(pair, { maxLength: 6 }), function (pairs) {
+        return fc.assert(fc.property(fc.array(pair, { maxLength: 6 }), function (pairs) {
             var body = pairs.map(function (p) {
                 var key = p[0][0] + p[0].slice(1).map(function (s) { return '[' + s + ']'; }).join('');
                 return encodeURIComponent(key) + '=' + encodeURIComponent(p[1]);
@@ -91,7 +91,7 @@ describe('#S14 property 2 — formatDataFromString never throws and never pollut
     });
     it('#B792 regression — a JSON value planting null in a slot a later path descends into never throws', function () {
         var leaf = fc.constantFrom('1', 'x', '');
-        fc.assert(fc.property(leaf, function (v) {
+        return fc.assert(fc.property(leaf, function (v) {
             var out = formatDataFromString('a=[null]&a[0][b]=' + v);   // the exact #B792 shape
             return out && typeof out === 'object';
         }), OPTS);
@@ -99,7 +99,7 @@ describe('#S14 property 2 — formatDataFromString never throws and never pollut
     });
     it('a key path through __proto__/constructor/prototype never reaches Object.prototype', function () {
         var seg = fc.oneof(fc.constantFrom.apply(fc, PROTO_SEGMENTS), fc.constantFrom('polluted', 'x', 'a'));
-        fc.assert(fc.property(fc.array(seg, { minLength: 1, maxLength: 4 }), fc.string(), function (segs, val) {
+        return fc.assert(fc.property(fc.array(seg, { minLength: 1, maxLength: 4 }), fc.string(), function (segs, val) {
             var key = segs[0] + segs.slice(1).map(function (s) { return '[' + s + ']'; }).join('');
             formatDataFromString(encodeURIComponent(key) + '=' + encodeURIComponent(val));
             var clean = ({}).polluted === undefined && ({}).x === undefined;
@@ -115,7 +115,7 @@ describe('#S14 property 3 — merge never pollutes Object.prototype from a JSON 
     it('merging JSON.parse output carrying __proto__ keys leaves Object.prototype untouched', function () {
         var keyArb = fc.oneof(fc.constantFrom.apply(fc, PROTO_SEGMENTS), fc.constantFrom('a', 'b', 'polluted'));
         var jsonArb = fc.dictionary(keyArb, fc.oneof(fc.string(), fc.integer(), fc.constant({ polluted: 'OWNED' })), { maxKeys: 5 });
-        fc.assert(fc.property(jsonArb, fc.boolean(), function (obj, override) {
+        return fc.assert(fc.property(jsonArb, fc.boolean(), function (obj, override) {
             var text = JSON.stringify(obj);
             // JSON.parse produces an OWN __proto__ key, the #B446 vector
             merge({}, JSON.parse(text), override);
@@ -142,7 +142,7 @@ describe('#S14 property 4 — RenderCache.resolveCacheRoot never throws and retu
             executionPath: fc.option(fc.string(), { nil: undefined }),
             bundle:        fc.option(fc.string(), { nil: undefined })
         }, { requiredKeys: [] });
-        fc.assert(fc.property(sourcesArb, tokensArb, function (sources, tokens) {
+        return fc.assert(fc.property(sourcesArb, tokensArb, function (sources, tokens) {
             return typeof RenderCache.resolveCacheRoot(sources, tokens) === 'string';
         }), OPTS);
     });
