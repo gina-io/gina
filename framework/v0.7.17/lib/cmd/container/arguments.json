@@ -1,0 +1,9 @@
+[
+  "--format",
+  "--all",
+  "--time",
+  "--force",
+  "--tail",
+  "--follow",
+  "--stream"
+]

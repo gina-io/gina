@@ -283,7 +283,7 @@ describe('container:ps + container:stop — the container group (lib/image-build
     describe('05 — CmdHelper project exemption', function() {
 
         it('helper.js exempts container:ps and container:stop, anchored', function() {
-            assert.match(helperSrc, /!\/\^container\\:\(ps\|stop\)\$\/\.test\(cmd\.task\)/);
+            assert.match(helperSrc, /!\/\^container\\:\(ps\|stop\|logs\|rm\)\$\/\.test\(cmd\.task\)/);
         });
 
         // Pure-logic replica of the helper.js outer gate.
@@ -292,7 +292,7 @@ describe('container:ps + container:stop — the container group (lib/image-build
                 && !/^project\:status$/.test(task)
                 && !/^image\:rm$/.test(task)
                 && !/^image\:run$/.test(task)
-                && !/^container\:(ps|stop)$/.test(task);
+                && !/^container\:(ps|stop|logs|rm)$/.test(task);
         };
 
         it('neither container verb needs a project (they act on the host)', function() {
@@ -301,7 +301,7 @@ describe('container:ps + container:stop — the container group (lib/image-build
         });
 
         it('the anchored exemption does NOT leak to a lookalike task', function() {
-            assert.equal(needsProject('container:rm'), true, 'an unshipped verb is not pre-exempted');
+            assert.equal(needsProject('container:prune'), true, 'an unshipped verb is not pre-exempted');
             assert.equal(needsProject('project:stop'), true);
             assert.equal(needsProject('bundle:stop'), true);
         });
@@ -331,7 +331,7 @@ describe('container:ps + container:stop — the container group (lib/image-build
         // to node), so the handler would read `undefined` rather than failing
         // loudly — which is why the set is pinned exactly.
         it('whitelists exactly the container group flag set', function() {
-            assert.deepEqual(argsArr, ['--format', '--all', '--time', '--force']);
+            assert.deepEqual(argsArr, ['--format', '--all', '--time', '--force', '--tail', '--follow', '--stream']);
         });
     });
 

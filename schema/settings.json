@@ -709,29 +709,29 @@
     },
     "ioServer": {
       "type": "object",
-      "description": "Socket.io server configuration.",
+      "description": "WebSocket push over engine.io, on the Isaac engine: with `integrationMode` set to \"attach\", the bundle attaches an engine.io server to its own HTTP server. Other keys go to engine.io's server options.",
       "additionalProperties": true,
       "properties": {
         "integrationMode": {
           "type": "string",
-          "description": "How Socket.io attaches to the HTTP server.",
+          "description": "\"attach\" attaches engine.io to the bundle's HTTP server. With any other value, or none, the bundle loads no engine.io.",
           "enum": ["attach", "standalone"]
         },
         "transports": {
           "type": "array",
-          "description": "Allowed Socket.io transports.",
+          "description": "Allowed engine.io transports.",
           "items": {
             "type": "string",
             "enum": ["websocket", "polling"]
           }
         },
         "pingInterval": {
-          "type": "string",
-          "description": "Interval between Socket.io pings (e.g. \"5s\", \"25s\")."
+          "type": ["string", "number"],
+          "description": "Interval between engine.io pings (e.g. \"5s\", \"25s\"), or a number of milliseconds."
         },
         "pingTimeout": {
-          "type": "string",
-          "description": "Time to wait for a pong before considering the connection dropped (e.g. \"10s\", \"20s\")."
+          "type": ["string", "number"],
+          "description": "Time to wait for the client's answer to a ping before the connection is closed (e.g. \"10s\", \"20s\"), or a number of milliseconds."
         }
       }
     },

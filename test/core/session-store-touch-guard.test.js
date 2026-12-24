@@ -37,6 +37,7 @@ var fs     = require('fs');
 
 var FW = require('../fw');
 var SETTLE_ONCE = require(path.join(FW, 'core/connectors/settle-once.js')); // #B432 — the guard the extracted store bytes now call
+var SESSION_RECORD = require(path.join(FW, 'core/connectors/session-record.js')); // #B1207 — the touch() bodies call it
 
 /**
  * The four connectors.json-driven stores, with the declaration prefix used to
@@ -127,7 +128,7 @@ function extractMethod(src, decl) {
  */
 function compile(body) {
     // #B432 — the extracted bytes wrap `fn` through the shared guard; inject it.
-    return new Function('noop', 'oneDay', 'settleOnce', 'return (' + body + ');')(noop, ONE_DAY, SETTLE_ONCE);
+    return new Function('noop', 'oneDay', 'settleOnce', 'sessionRecord', 'return (' + body + ');')(noop, ONE_DAY, SETTLE_ONCE, SESSION_RECORD);
 }
 
 /**

@@ -52,7 +52,7 @@ MVC framework for Node.js and Bun with built-in HTTP/2, multi-bundle architectur
 | TypeScript & ESM | Typed public surface (shipped `.d.ts`), `bundle:types` generates entity types from DTOs, dual CJS / ESM exports |
 | Hot reload | WatcherService evicts `require.cache` only on file change — zero per-request overhead in dev |
 | K8s ready | `gina-container`, `gina-init`, SIGTERM drain, JSON stdout logging |
-| Container tooling | `image:build` synthesizes an OCI image (buildah), `image:run` / `container:ps` / `container:stop` (podman) — local or over SSH |
+| Container tooling | `image:build` synthesizes an OCI image (buildah), `image:run` / `container:ps` / `container:logs` / `container:stop` / `container:rm` (podman) — local or over SSH |
 | Dependency injection | Mockable connectors and config for unit testing |
 | Runtime | Node.js 22–26, or **Bun** (`bun add -g gina`) — install + boot validated end-to-end by a CI Bun smoke, and the unit suite runs under `bun test` in CI behind an expected-failures gate |
 
@@ -69,34 +69,62 @@ open http://localhost:3100
 
 > **npm 12+** blocks install scripts by default, and gina's post-install bootstraps `~/.gina` and the framework dependencies. Install with `npm install -g gina@latest --allow-scripts=gina`, or allow it once for all global installs with `npm config set allow-scripts=gina --location=user`. (Not needed on npm ≤ 11.)
 
-## What's in 0.7.16
+## What's in 0.7.17
 
-> **Restart your bundles *and* rebuild them.** One fix in this release is in
-> the browser bundle (the popin plugin), so `gina.min.js` changed and
-> `gina bundle:restart` alone leaves the old client running: rebuild each
-> consuming bundle, then restart it. If your build copies `gina.min.js` into
-> your own static files, rebuild that copy before the restart.
+> **Restart your bundles *and* rebuild them.** Several changes in this release
+> are in the browser bundle (the link and popin plugins, the dev Inspector
+> bar), so `gina.min.js` changed and `gina bundle:restart` alone leaves the old
+> client running: rebuild each consuming bundle, then restart it. If your build
+> copies `gina.min.js` into your own static files, rebuild that copy before the
+> restart. If the framework daemon's environment holds `GINA_LOG_FORMAT`,
+> restart the daemon too.
 
-> **Read before upgrading — two changes can change what you see.** A
-> redirect's `info` log line no longer carries the target's query string and
-> fragment: the full target is logged at `debug`. In attach mode, engine.io
-> 6.6.13 refuses by default a polling request body of more than 10,000 chunks
-> (`413`) or one that takes more than 30 seconds to arrive (`408`);
-> `maxBufferedChunks` and `httpRequestBodyTimeout` in the `ioServer` block
-> change them. The [migration notes](https://gina.io/docs/migration) list
-> every change.
+> **Read before upgrading — some changes can change what you see.** A MySQL,
+> PostgreSQL or ScyllaDB entry with a wrong host or port is now reported after
+> 50 seconds instead of at once, and a MySQL or PostgreSQL query during an
+> outage takes up to 2 seconds to fail: `readyTimeout` and `retryTimeout` on
+> the connector entry change these limits. `gina.popin.on()` handlers that
+> never ran now run. A link with an `id` of its own in popin content now loads
+> its page instead of closing the popin. A Cmd/Ctrl, Shift or Alt click on a
+> popin link is the browser's. Over HTTP/1.1, a request refused past a size
+> limit gets its answer, and its connection then serves the next request or
+> closes within about two seconds, instead of closing at once. The log now
+> masks a URL password that has no user (`redis://:PASSWORD@host`). Under
+> `gina-container`, a `GINA_*` variable that had no effect takes effect. The
+> [migration notes](https://gina.io/docs/migration) list every change.
 
-**A security patch release.** Three security fixes: on the Express engine,
-`self.redirect()` no longer carries one request's fields to another (a 0.7.15
-regression); a redirect's `info` log line leaves out the target's query
-string, and log redaction masks the signatures of S3 and GCS signed URLs; the
-`engine.io` floor is raised to `^6.6.13`. Also: the popin names a saved file
-in linear time. Full detail in [CHANGELOG.md](./CHANGELOG.md).
+**A sessions and connectors release.** A session removed by a logout is no
+longer created again by a request that was still running, a refused upload no
+longer stalls its connection, a long URL no longer holds a bundle up while it
+is logged, a bundle waits for a database that is not up
+yet, and a MySQL or PostgreSQL query waits out a short outage and can have a
+time limit. Also: a time limit for `data-gina-link` requests, popin events and
+links that work as the guide says, watched files that survive an editor's
+save, and newer `ws` and JSZip copies. Full detail in
+[CHANGELOG.md](./CHANGELOG.md).
 
-- **Security — `self.redirect()` on the Express engine no longer carries one request's fields to another (#B1180).** Since 0.7.15, a POST action that called `self.redirect()` with a path could leave its fields on a function that Express shares between all requests, so a later redirect, from any request, carried them, and a POST field named `name` made the redirect answer 500. Isaac, the default engine, was not affected.
-- **Security — a redirect's `info` log line leaves out the target's query string (#B1193).** The line now holds the target without its query string and fragment; the full target is logged at `debug`, through the same redaction, and the `Location` header is unchanged. Log redaction also masks `X-Amz-Signature` and `X-Goog-Signature`, the signatures of S3 and GCS signed URLs.
-- **Security — the `engine.io` floor is `^6.6.13` (#S28).** It is the first release patched for both GHSA-v775-f652-7rv6 and GHSA-c8pq-854x-25q2; gina loads engine.io only for a bundle whose `ioServer.integrationMode` is `"attach"`.
-- **Fixed — the popin names a saved file in linear time (#S30).** Trimming the trailing `/` of the URL a saved file is named from took quadratic time on a URL with many `/`; the names are the same.
+- **Security — a session removed by a logout is not created again (#B1204, #B1205).** A request that was still running when the user logged out wrote its copy of the session back when it ended, so the old session id was valid again until it expired. A session loaded from the store now only replaces its record, and a request that changed nothing no longer overwrites what another request saved.
+- **Security — a refused upload no longer stalls its HTTP/1.1 connection (#B1208, #B1200).** When gina refused a request whose body was still arriving, the rest of that body stayed unread on the kept-alive connection. From about 128 KB of it, the next request on that connection, which behind a proxy can be another client's, waited about six seconds, then failed. gina now answers, then reads and drops the rest, for two seconds or 8 MB at most (`upload.maxFieldsSize` when that is larger).
+- **Security — a long URL no longer holds a bundle up while it is logged (#B1210).** The built-in log redaction rule that masks a URL's password took a time that grew with the square of the length on some texts, so one request with a long URL, sent without an account, kept the bundle from answering anything else for a while: about 140 ms for a 404 on a 16 KB URL. It now reads each URL once, and it also masks a URL password that has no user (`redis://:PASSWORD@host`).
+- **Security — `ws` 8.23.4 or later (#S34).** Two denial-of-service advisories, GHSA-rx28-c24h-x234 and GHSA-8862-65x6-997w, cover the versions gina allowed; a bundle with `ioServer` hands gina's own `ws` to engine.io.
+- **Security — the JSZip copy behind `lib/archiver` is 3.10.2 (#S33).** Two advisories match the previous copy, 3.2.1, on its reading side, which gina uses in `decompress()` only. `decompress()` now checks every entry name before it writes anything.
+- **Added — MySQL and PostgreSQL queries wait out a short outage, and can have a time limit (#B1195).** A query that needs a connection while the server is down tries again for up to 2 seconds (`retryTimeout`); a statement already sent is never sent again. `queryTimeout`, off by default, limits how long a statement waits for its answer.
+- **Added — a time limit for `data-gina-link` requests (#B283).** `new LinkHandler({ timeout: 15000 })` for every link of a handler, `data-gina-link-timeout` on one link; off unless you set it.
+- **Added — `gina connector:audit` (#CN14).** It reports the known vulnerabilities of the npm drivers behind a project's connectors, from `npm audit`, and exits 1 at or above `--audit-level` (`high` by default) or when the audit could not run, so it can gate a CI step.
+- **Added — `gina container:logs` and `gina container:rm` (#K8s9).** `container:logs` prints the log of a container on the container host, running or exited, so a container that failed at boot can say why: `--tail=<n>` keeps the last lines, `--follow` prints until the container ends, `--stream` writes JSON lines. `container:rm` removes one container; a running one needs `--force`.
+- **Fixed — a database that is not up yet no longer ends the boot (#B1195, #B1198).** The MySQL, PostgreSQL and ScyllaDB connections are retried at boot until `readyTimeout`, 50 seconds by default as for Couchbase; a refused password is still reported at once. A very large `readyTimeout` on a Couchbase entry no longer ends the boot.
+- **Fixed — `keep-params` no longer sends the query to another host (#B1212).** A redirect route whose `param.path` starts with `//` names another host, and it received the query of the request. Only a local target gets it now, as the routing guide says.
+- **Fixed — popins (#B1182, #B803, #B1201, #B804, #B1011).** A click with Cmd/Ctrl, Shift or Alt held on a popin link is left to the browser; `gina.popin.on()` hears every popin, and an open served by the preload fires `loaded`; an element with an `id` of its own works in popin content as one without.
+- **Fixed — `gina --status` and `gina -t` work (#B1213).** `gina help` listed both, and both answered « not a valid command ». They run `framework:status`, which now also lists the bundles running and their count, whether the framework runs or not.
+- **Fixed — sessions and entities (#B1207, #B1196, #B1206, #B520).** A cookie lifetime changed alone is kept with the Redis and SQLite stores; a lost MySQL connection answers an entity method once; the Couchbase v4 connector prints no deprecation with SDK 4.8; a numbered entity event (`user#insert1`) no longer throws, and neither does loading a model already registered for the bundle (#B556).
+- **Fixed — `gina image:run` no longer prints the text of a malformed env entry (#B1220).** A value that spans lines in the `--env-file`, such as a private key, is refused on its second line, and that line was printed. The message now names the place, never the text: look for « invalid env entry » and « invalid env key » in the logs of earlier `image:run` commands.
+- **Fixed — `gina connector:add --install` recognises `bun.lock` (#B1214).** In a project with the text lockfile that current Bun writes, it ran `npm install`; it now runs `bun add`.
+- **Fixed — variables reach the bundles (#B532, #B570).** `GINA_LOG_FORMAT=json` set on `gina start` applies to the bundles the daemon starts, and under `gina-container` `getEnvVar()` finds the container's own `GINA_*`, `VENDOR_*` and `USER_*` variables.
+- **Fixed — a redirect route's `param.url` without a scheme gets one over HTTP/1.1 (#B503).** A host written without a scheme answered `Location: undefined://…`; it now takes the scheme the client used when the request came through a reverse proxy, else the bundle's `server.scheme`. HTTP/2, which already used the request's own scheme, is unchanged.
+- **Fixed — a watched file stays watched when a save replaces it (#B642).** In dev mode, a bundle controller saved that way reloads on the next request, and the Inspector bar no longer keeps a page out of the browser's back/forward cache (#B1202).
+- **Fixed — a control request past 4 KB keeps its `400` over HTTP/1.1 (#B1209).** A `POST` to `/_gina/maintenance` or `/_gina/instrument` whose body passed their 4 KB limit was answered `400`, then the connection closed with the rest of the body unread, so a client still sending it often read a reset instead of the answer. gina now reads and drops the rest after the answer, within the bounds of a refused upload.
+- **Fixed — `gina bundle:start` says what to run when a bundle has no port in the environment (#B652),** and the settings template no longer holds an `engine.io` block that nothing read (#B741), nor a comment saying that `maxEntries: 0` removes the cache limit (#B787).
+- **Fixed — a plain-http bundle on the express engine starts without a certificate (#B1103).** The express engine read the TLS key and certificate whatever the scheme, so a bundle serving plain `http` with no certificate on disk stopped at boot. It now reads them only for `https`, as the isaac engine does, and an `https` bundle whose certificate cannot be read stops with the same error as on isaac.
 
 ## Documentation
 

@@ -11,7 +11,7 @@
  * OSV-based CVE scan for dependencies whose advisories name-based matching
  * would otherwise MISS.
  *
- * Two target sources, unioned:
+ * Three target sources, unioned:
  *
  *   1. **Forked npm deps** (`TRACKED_FORKS`). Gina consumes maintained forks of
  *      dormant upstreams (e.g. `@rhinostone/busboy`, a strict superset of
@@ -28,6 +28,13 @@
  *      future re-vendoring is picked up automatically rather than silently
  *      escaping the scan.
  *
+ *   3. **Vendored single files** (`VENDORED_FILES`): a minified library
+ *      committed on its own, with no `package.json` beside it, such as the JSZip
+ *      build `lib/archiver` loads. It is in no manifest and no lockfile, so no
+ *      dependency scanner reads it. Its version comes from the file's own
+ *      banner, so the table holds no version that could go stale; a missing file
+ *      or an unreadable banner fails the scan.
+ *
  * Pinning convention for vendored copies: the vendored `package.json` stays
  * byte-identical to upstream until patched; on patch, `version` is bumped to
  * `<upstream>-rhinostone.N` (e.g. `1.6.0-rhinostone.1`). This script strips the
@@ -37,8 +44,9 @@
  * Exit codes:
  *   0 — clean, no CVEs matched
  *   1 — at least one vulnerability matched (build fails)
- *   2 — scan error (malformed package.json, network failure, or NOTHING to
- *       scan — an empty target list is treated as a broken scan, never a pass)
+ *   2 — scan error (malformed package.json, missing vendored file or unreadable
+ *       banner, network failure, or NOTHING to scan — an empty target list is
+ *       treated as a broken scan, never a pass)
  *
  * @module .github/scripts/scan-vendored-cves
  */
@@ -72,14 +80,31 @@ var TRACKED_FORKS = [
 ];
 
 /**
+ * Libraries vendored as one minified file, with no `package.json` beside it.
+ * `file` is relative to the framework directory of the tree's own version;
+ * `banner` captures the version the file declares in its licence banner.
+ *
+ * @constant {Array<{name: string, file: string, banner: RegExp}>}
+ */
+var VENDORED_FILES = [
+    {
+        // JSZip's `dist/jszip.min.js`, byte for byte.
+        name:   'jszip',
+        file:   'lib/archiver/src/dep/jszip.min.js',
+        banner: /\bJSZip v(\d+\.\d+\.\d+)\b/
+    }
+];
+
+/**
  * Manifests a forked dep may be declared in. Both are checked so a fork dropped
  * from one but not the other still counts as declared.
  *
+ * @param {string} root - the tree to read
  * @returns {string[]} absolute paths to every manifest that exists
  */
-function manifestPaths() {
-    var out = [path.join(ROOT, 'package.json')];
-    var frameworkDir = path.join(ROOT, 'framework');
+function manifestPaths(root) {
+    var out = [path.join(root, 'package.json')];
+    var frameworkDir = path.join(root, 'framework');
     if (fs.existsSync(frameworkDir)) {
         var fws = fs.readdirSync(frameworkDir);
         for (var i = 0; i < fws.length; i++) {
@@ -94,10 +119,11 @@ function manifestPaths() {
  * Is `name` declared as a dependency in any manifest?
  *
  * @param {string} name
+ * @param {string} root - the tree to read
  * @returns {boolean}
  */
-function isDeclared(name) {
-    var manifests = manifestPaths();
+function isDeclared(name, root) {
+    var manifests = manifestPaths(root);
     for (var i = 0; i < manifests.length; i++) {
         var pkg;
         try {
@@ -117,10 +143,11 @@ function isDeclared(name) {
  * Walk every `framework/v*\/core/deps/<dep>/package.json` and return the
  * list of absolute paths.
  *
+ * @param {string} root - the tree to read
  * @returns {string[]}
  */
-function walkDepsPackageJsons() {
-    var frameworkDir = path.join(ROOT, 'framework');
+function walkDepsPackageJsons(root) {
+    var frameworkDir = path.join(root, 'framework');
     if (!fs.existsSync(frameworkDir)) return [];
     var results = [];
     var fws = fs.readdirSync(frameworkDir);
@@ -149,17 +176,62 @@ function normalizeVersion(v) {
 }
 
 /**
- * Build the full scan target list from both sources.
+ * Read the version of every `VENDORED_FILES` entry from the file itself, under
+ * the framework directory the tree's `package.json` version names.
  *
- * @returns {{targets: Array<{name: string, version: string, origin: string}>, stale: string[], error: (string|null)}}
+ * @param {string} root - the tree to read
+ * @returns {{targets: Array<{name: string, version: string, origin: string}>, error: (string|null)}}
  */
-function collectTargets() {
+function readVendoredFiles(root) {
+    var targets = [];
+    var version;
+    try {
+        version = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).version;
+    } catch (e) {
+        return { targets: [], error: 'package.json: cannot parse (' + e.message + ')' };
+    }
+    for (var i = 0; i < VENDORED_FILES.length; i++) {
+        var dep = VENDORED_FILES[i];
+        var rel = path.join('framework', 'v' + version, dep.file);
+        var head;
+        try {
+            head = fs.readFileSync(path.join(root, rel), 'utf8').slice(0, 1024);
+        } catch (e) {
+            return { targets: [], error: rel + ': cannot read (' + e.message + ')' };
+        }
+        var found = dep.banner.exec(head);
+        if (!found) {
+            return { targets: [], error: rel + ': no ' + dep.name + ' version in its banner' };
+        }
+        targets.push({
+            name:    dep.name,
+            version: found[1],
+            origin:  'vendored at ' + rel
+        });
+    }
+    return { targets: targets, error: null };
+}
+
+/**
+ * Build the full scan target list from the three sources.
+ *
+ * @param {string} [root] - the tree to read; defaults to this script's own tree
+ * @returns {{targets: Array<{name: string, version: string, origin: string}>, stale: string[], error: (string|null)}}
+ *
+ * @example
+ * var scan = require('./.github/scripts/scan-vendored-cves.js');
+ * scan.collectTargets().targets;
+ * // → [{ name: 'busboy', … }, { name: 'streamsearch', … }, { name: 'jszip', … }]
+ */
+function collectTargets(root) {
+    root = root || ROOT;
+
     var targets = [];
     var stale   = [];
 
     for (var i = 0; i < TRACKED_FORKS.length; i++) {
         var fork = TRACKED_FORKS[i];
-        if (!isDeclared(fork.pkg)) {
+        if (!isDeclared(fork.pkg, root)) {
             stale.push(fork.pkg);
             continue;
         }
@@ -177,9 +249,9 @@ function collectTargets() {
         }
     }
 
-    var vendored = walkDepsPackageJsons();
+    var vendored = walkDepsPackageJsons(root);
     for (var v = 0; v < vendored.length; v++) {
-        var rel = path.relative(ROOT, vendored[v]);
+        var rel = path.relative(root, vendored[v]);
         var pkg;
         try {
             pkg = JSON.parse(fs.readFileSync(vendored[v], 'utf8'));
@@ -197,7 +269,12 @@ function collectTargets() {
         });
     }
 
-    return { targets: targets, stale: stale, error: null };
+    var files = readVendoredFiles(root);
+    if (files.error) {
+        return { targets: [], stale: stale, error: files.error };
+    }
+
+    return { targets: targets.concat(files.targets), stale: stale, error: null };
 }
 
 /**
@@ -269,9 +346,9 @@ async function main() {
     // broken scan (2), never a pass (0): a gate that silently degrades to green
     // reports "clean" forever while providing zero coverage.
     if (targets.length === 0) {
-        console.error('[osv] no scan targets resolved — TRACKED_FORKS is empty AND no vendored ' +
-                      'package.json files exist under framework/v*/core/deps/. Refusing to report ' +
-                      'a clean scan over nothing.');
+        console.error('[osv] no scan targets resolved — TRACKED_FORKS and VENDORED_FILES are empty ' +
+                      'AND no vendored package.json files exist under framework/v*/core/deps/. ' +
+                      'Refusing to report a clean scan over nothing.');
         return 2;
     }
 
@@ -312,9 +389,14 @@ async function main() {
     return 0;
 }
 
-main().then(function (code) {
-    process.exit(code);
-}).catch(function (err) {
-    console.error('[osv] uncaught:', err);
-    process.exit(2);
-});
+// Scan only when run as a script: a `require()` gets the target list alone.
+if (require.main === module) {
+    main().then(function (code) {
+        process.exit(code);
+    }).catch(function (err) {
+        console.error('[osv] uncaught:', err);
+        process.exit(2);
+    });
+}
+
+module.exports = { collectTargets: collectTargets };

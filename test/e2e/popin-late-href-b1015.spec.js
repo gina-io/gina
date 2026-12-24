@@ -26,7 +26,7 @@
  *   10 the same popin: a late href in that form loads, with no `?inheritedData`
  *   11 CONTROL a plain link loads into the popin by XHR
  *   12 CONTROL a late href, then `disabled`: nothing is requested, and no redirect starts
- *   13 CONTROL a link with its own id closes the popin
+ *   13 a link with its own id loads into the popin by XHR, as one without (#B1011; it closed the popin up to 0.7.16)
  *   14 CONTROL an in-page `#` link: the click is not prevented (the reading's negative control)
  *   15 CONTROL the validator popin: a plain link in that form loads with the inherited data in its query
  *
@@ -429,15 +429,16 @@ test.describe('#B1015 #B1016 #B1018 links in popin content', () => {
         expect(w.errors).toEqual([]);
     });
 
-    test('13 CONTROL a link with its own id closes the popin', async ({ page }) => {
+    test('13 a link with its own id loads into the popin by XHR, as one without (#B1011)', async ({ page }) => {
         const w = watchPage(page);
         const { routeHits, reqs } = await openScene(page);
         await page.click('dialog[open] #frag #own-b1015', at);
-        await page.waitForTimeout(800);
+        await page.waitForSelector('dialog[open] #ownBody', { timeout: 8000 });
         const s = await readState(page, 'D');
         console.log('[B1015 13]', JSON.stringify(s), 'reqs', JSON.stringify(reqs.own), 'prefix-bundle hits', routeHits.n);
-        expect(s.isOpen).toBe(false);
-        expect(reqs.own).toEqual([]);
+        expect(reqs.own).toEqual(['xhr /b1015/own']);
+        expect(s.path).toBe('/b1015');
+        expect(s.isOpen).toBe(true);
         expect(w.errors).toEqual([]);
     });
 

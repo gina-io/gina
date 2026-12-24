@@ -130,7 +130,7 @@ function succeedingSdk(conns) {
             query: function() {}, close: function() {}
         };
         conns.push(conn);
-        queueMicrotask(function() { cb(null, conn); });
+        if (cb) queueMicrotask(function() { cb(null, conn); });
         return Promise.resolve(conn);
     };
 }
