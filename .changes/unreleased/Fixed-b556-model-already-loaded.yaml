@@ -1,3 +1,0 @@
-kind: Fixed
-body: 'In `lib/model.js`, `loadAllModels()` threw `ReferenceError: connector is not defined` for a connectors.json entry whose model was already registered for the bundle, and the callback that continues the boot never ran: that branch passed a name declared nowhere in its scope. The entry is now counted under its own name and the callback runs. A boot that loads each model once does not take that branch. A warning nearby read the same name; it cannot run, and now names the bundle. Server side: restart the bundle (#B556).'
-time: 2026-12-22T03:13:28+01:00

@@ -1,3 +1,0 @@
-kind: Fixed
-body: '`gina bundle:start <bundle> @<project> --env=<env>` now says what to run when the bundle has no port in that environment, instead of failing on a TypeError. This happens after `gina env:add <env>` without `@<project>`, which registers the environment for every project but, as documented, gives no bundle a port: the message names `gina env:add <env> @<project>`. In a start of several bundles the bundle is listed among those that could not start. The env help text now shows that form too (#B652).'
-time: 2026-12-20T21:51:50+01:00

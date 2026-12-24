@@ -1,3 +1,0 @@
-kind: Fixed
-body: 'A redirect route whose `param.url` is a host written without a scheme (`example.com/docs/`) answered `Location: undefined://example.com/docs/` over HTTP/1.1: `redirect()` prefixed it with `req.scheme`, which Node sets on HTTP/2 requests only. When `req.scheme` is unset, a request that came through a reverse proxy now takes the scheme the client used (`X-Forwarded-Proto`, then the proxy scheme), and a direct one the bundle''s `server.scheme`. HTTP/2 and an absolute `param.url` are unchanged. Server side: restart the bundle (#B503).'
-time: 2026-12-22T03:35:18+01:00

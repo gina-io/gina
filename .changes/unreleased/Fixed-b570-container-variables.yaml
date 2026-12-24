@@ -1,3 +1,0 @@
-kind: Fixed
-body: 'Under `gina-container`, `getEnvVar()` now finds every `GINA_*`, `VENDOR_*` and `USER_*` variable of the container. It found only the ones the launcher sets itself, so `GINA_CULTURE`, or a variable of your own, read as undefined there, while the framework daemon passes your own on. The launcher''s own values keep their place, and nothing is added to the bundle''s command line, where a secret could be read. A variable that a container already sets and that had no effect takes effect after the upgrade. Restart the container to pick it up (#B570).'
-time: 2026-12-20T00:06:58+01:00

@@ -1,3 +1,0 @@
-kind: Fixed
-body: 'A bundle on the express engine that serves plain `http` no longer needs a TLS certificate on disk. The engine read the key and certificate before looking at the scheme, so with no certificate (gina generates none) the bundle exited at boot with an `ENOENT` naming `private.key`. It now reads them only for an `https` scheme, as the isaac engine does. An `https` bundle on express whose certificate cannot be read now stops with the same error as on isaac, "You are trying to start a secured server (https) without sufficient credentials", followed by the `ENOENT` naming the file, as the troubleshooting guide quotes it; it used to print the bare `ENOENT`. Restart the bundle to pick it up (#B1103).'
-time: 2026-12-22T02:38:40+01:00

@@ -1,3 +1,0 @@
-kind: Fixed
-body: 'A click with Cmd/Ctrl, Shift or Alt held on a popin link is now left to the browser, which opens its tab or window, or downloads the link, as the popin guide says. It used to open the dialog, or to load the link into the popin, whatever key was held. This covers `data-gina-dialog` triggers, in-page ones included, the older `data-gina-popin-name` triggers, and the links inside a popin, whose page then opens on its own, as it already did with a middle click. A button trigger, and an `<a>` whose `href` is empty, `#` or a `javascript:` URL, have nothing to open in a tab and still open their popin; a disabled link still does nothing. The popin plugin is in the browser bundle: rebuild each bundle to pick it up (#B1182).'
-time: 2026-12-19T23:50:20+01:00

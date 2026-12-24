@@ -1,3 +1,0 @@
-kind: Fixed
-body: 'The Couchbase v4 connector now connects through the SDK''s promise. It passed a callback to `couchbase.connect()`, which SDK 4.8 and later report at every boot as deprecated (`CBJS_DEP_CALLBACK`) and which their next major removes. The same steps run in the same order, on success and on failure. Server side: restart the bundle (#B1206).'
-time: 2026-12-21T02:37:37+01:00

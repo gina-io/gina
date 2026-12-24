@@ -1,3 +1,0 @@
-kind: Fixed
-body: '`gina.popin.on(''<event>'', handler)` now receives `open`, `loaded`, `close`, `success`, `error` and `destroy` from every popin, those registered later included, as the popin guide describes. Such a handler never ran: it listened under another name than the one the popin fires. Every handler you register runs, with the event and its payload; handlers that were silent until now start to run. `loaded` also fires when the content came from the hover or focus preload: such an open showed its content without the event, on a popin''s own `on()` too. The popin plugin is in the browser bundle: rebuild each bundle to pick it up (#B803, #B1201).'
-time: 2026-12-20T11:53:18+01:00

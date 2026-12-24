@@ -1,3 +1,0 @@
-kind: Fixed
-body: 'With the Redis and SQLite session stores, a cookie lifetime that a request changed and nothing else in the session (for example `req.session.cookie.maxAge = …` alone) now reaches the stored record. express-session saves such a change through the store''s `touch()`, which on these two stores only moved the expiry, so the next request was back to the previous lifetime. `touch()` now writes the record with the request''s cookie when its lifetime differs from the one loaded; a record that is gone is not created again. Couchbase, MongoDB and ScyllaDB already kept it. Server side: restart the bundle (#B1207).'
-time: 2026-12-20T21:42:40+01:00

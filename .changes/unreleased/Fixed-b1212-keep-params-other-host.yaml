@@ -1,3 +1,0 @@
-kind: Fixed
-body: 'A redirect route with `keep-params: true` and a `param.path` that starts with `//` sent the query of the request to the other host that such a path names. Only a local target gets the query now, as the routing guide says. A local path and an absolute URL behave as before. Restart the bundles to pick it up (#B1212).'
-time: 2026-12-23T15:01:52+01:00

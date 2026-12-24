@@ -1,3 +1,0 @@
-kind: Fixed
-body: '`GINA_LOG_FORMAT=json` set on the framework daemon (`GINA_LOG_FORMAT=json gina start`) now reaches the bundles that it starts. The bundle''s logger chose its format before the bundle received the daemon''s variables, so the setting had no effect: the log files stayed text. `gina bundle:start` also reads the start of a bundle that logs JSON: its start, its URL and a fatal error. Set on a later `gina bundle:start`, with the daemon already running, the variable still does not reach the bundle: restart the daemon with it. `GINA_LOG_STDOUT` is unchanged under the daemon. Restart the daemon and the bundles to pick it up (#B532).'
-time: 2026-12-20T00:06:58+01:00

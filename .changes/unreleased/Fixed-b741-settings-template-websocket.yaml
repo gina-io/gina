@@ -1,3 +1,0 @@
-kind: Fixed
-body: 'The settings every bundle starts from no longer hold an `"engine.io": { "port": 4102 }` block. Nothing in gina read it, so it looked like a switch for WebSocket push and did nothing. The setting that gina reads is `ioServer`, with `integrationMode` set to `"attach"`, and engine.io then runs on the bundle''s own port; the template now says so in a comment, the JSON schema describes `ioServer` as engine.io and accepts a number of milliseconds for `pingInterval` and `pingTimeout`, and `gina port:help` no longer gives engine.io a port of its own. An application that read `settings["engine.io"]` itself has to define that block in its own `settings.json` (#B741).'
-time: 2026-12-19T23:59:50+01:00
