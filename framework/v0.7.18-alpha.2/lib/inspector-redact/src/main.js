@@ -53,8 +53,15 @@ var NON_SECRET_SUFFIX = /^(rule|rules|policy|policies|validator|config|configura
 /**
  * Split a key into lowercase tokens. Separators (`_-.[]:/whitespace`) and
  * camelCase boundaries both produce token breaks.
+ *
+ * #B1275 — the time it takes grows with the length of the key, not with its square: the key
+ * names it reads are the client's text (`redirect()` runs it on the fields it carries).
+ *
  * @param {string} key
  * @returns {string[]}
+ * @example
+ * tokenize('userAPIKey');    // ['user', 'api', 'key']
+ * tokenize('user[api_key]'); // ['user', 'api', 'key']
  */
 function tokenize(key) {
     if (typeof key !== 'string' || key.length === 0) return [];
@@ -62,7 +69,10 @@ function tokenize(key) {
     // `XMLParser` → `XML Parser`, `lastCompanyUsedId` → `last Company Used Id`.
     var spaced = key
         .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
-        .replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2');
+        // #B1275 — one capital before the boundary is enough to find it. The former `([A-Z]+)`
+        // took the rest of the run again from each of its letters.
+        // was: .replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2');
+        .replace(/([A-Z])([A-Z][a-z])/g, '$1 $2');
     var parts = spaced.split(/[\s_\-.\[\]:\/]+/);
     var out = [];
     for (var i = 0; i < parts.length; i++) {
