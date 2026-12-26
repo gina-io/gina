@@ -205,9 +205,11 @@ declare global {
      * Mutates and returns the accumulator. A level whose segments are all
      * indexes is an array; a level that mixes indexes and names is an object
      * keyed by both, whatever the order (`a[0]=x` then `a[b]=y` give
-     * `{ a: { "0": "x", b: "y" } }`).
+     * `{ a: { "0": "x", b: "y" } }`). `budget` holds the empty list slots the
+     * document may still open (1,000 for the call when left out): pass one object
+     * for all the keys of a document. Past it, an index is a key of an object.
      */
-    function nestBracketNotationKey(obj: object | any[], key: string[], k: number, value: any): object | any[];
+    function nestBracketNotationKey(obj: object | any[], key: string[], k: number, value: any, budget?: { n: number }): object | any[];
 
     // -- Env helpers --
 

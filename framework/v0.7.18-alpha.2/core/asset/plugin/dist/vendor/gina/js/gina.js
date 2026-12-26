@@ -13759,6 +13759,9 @@ function DataHelper(){
      * - an object: stringified first, so it takes the document contract (the
      *   browser validator and DTO routes hand their fields over this way).
      *
+     * An index in a bracket key builds a list while the whole input opens at most
+     * 1,000 empty list slots; past that it is a key of an object (#B1276).
+     *
      * A document that does not parse yields `undefined` (and one metadata-only
      * error line, #B590). A top-level `__proto__`/`constructor`/`prototype` key is
      * dropped on either path (#B592, #B446).
@@ -13817,11 +13820,12 @@ function DataHelper(){
      * @private
      * @param {Array} collection - the array `JSON.parse` returned
      * @param {Array} obj - the array the elements are written into
+     * @param {object} budget - the document's budget of empty list slots, see parseLocalObj (#B1276)
      * @returns {Array} `obj`
      * @example
-     *   parseCollection([{ 'a[b]': '1' }, 2, null], []); // [ { a: { b: '1' } }, 2, null ]
+     *   parseCollection([{ 'a[b]': '1' }, 2, null], [], { n: 1000 }); // [ { a: { b: '1' } }, 2, null ]
      */
-    var parseCollection = function (collection, obj) {
+    var parseCollection = function (collection, obj, budget) {
 
         for(var i = 0, len = collection.length; i<len; ++i) {
             // #B936 / #B594 — was:
@@ -13831,14 +13835,27 @@ function DataHelper(){
             // JSON.stringify cannot serialize (a 500 on any route that renders it), and
             // an element that was not an object lost its value.
             obj[i] = ( collection[i] !== null && typeof(collection[i]) == 'object' && !Array.isArray(collection[i]) )
-                ? parseObject(collection[i], {})
+                ? parseObject(collection[i], {}, budget)
                 : collection[i];
         }
 
         return obj
     }
 
-    var parseObject = function (tmp, obj) {
+    /**
+     * Writes the pairs of a parsed JSON object into `obj`: a bracket key nests
+     * (parseLocalObj), any other key is assigned as it is.
+     *
+     * @inner
+     * @private
+     * @param {object} tmp - the object `JSON.parse` returned
+     * @param {object} [obj] - the object the pairs are written into
+     * @param {object} [budget] - the document's budget of empty list slots, see parseLocalObj (#B1276)
+     * @returns {object} `obj`
+     * @example
+     *   parseObject({ 'a[b]': '1', c: 2 }, {}, { n: 1000 }); // { a: { b: '1' }, c: 2 }
+     */
+    var parseObject = function (tmp, obj, budget) {
         var el      = []
             , key   = null
         ;
@@ -13860,7 +13877,7 @@ function DataHelper(){
 
             if ( /^(.*)\[(.*)\]/.test(el[0]) ) { // some[field] ?
                 key = el[0].replace(/\]/g, '').split(/\[/g);
-                obj = parseLocalObj(obj, key, 0, el[1])
+                obj = parseLocalObj(obj, key, 0, el[1], budget)
             } else {
                 obj[ el[0] ] = el[1]
             }
@@ -13897,6 +13914,7 @@ function DataHelper(){
             , tmp           = null
             , arr           = null
             , isArrayType   = null
+            , budget        = { n: 1000 }   // #B1276 — the empty list slots this document may open (parseLocalObj)
         ;
         if ( /^(\{|\[|\%7B|\%5B)/.test(body) ) {
             try {
@@ -13921,9 +13939,9 @@ function DataHelper(){
                 tmp = JSON.parse(body)
 
                 if ( Array.isArray(tmp) ) {
-                    obj = parseCollection(tmp, obj)
+                    obj = parseCollection(tmp, obj, budget)
                 } else {
-                    obj = parseObject(tmp, obj)
+                    obj = parseObject(tmp, obj, budget)
                 }
 
                 return obj
@@ -13981,7 +13999,7 @@ function DataHelper(){
 
                 if ( /^(.*)\[(.*)\]/.test(key) ) { // some[field] ?
                     path = key.replace(/\]/g, '').split(/\[/g);
-                    obj  = parseLocalObj(obj, path, 0, value)
+                    obj  = parseLocalObj(obj, path, 0, value, budget)
                 } else {
                     obj[ key ] = value
                 }
@@ -14022,11 +14040,14 @@ function DataHelper(){
      * Nests ONE bracket-notation key path into an accumulator, in place:
      * `item[0][id]` is split into `['item','0','id']` and lands as
      * `{ item: [ { id: … } ] }`. A level is created as an array when the segment
-     * below it is an index (`/^\d+$/`) and as an object otherwise. A level that
+     * below it is an index (see the rule below) and as an object otherwise. A level that
      * mixes indexes and names is an object keyed by both, whatever came first
      * (#B596): a name reaching a level that already holds an array copies the
      * array into an object before the walk goes on. A path carrying a
      * `__proto__`, `constructor` or `prototype` segment is dropped (#B446).
+     * A segment is an index while it is a whole number written without a leading zero and the
+     * document has opened at most 1,000 empty list slots; past that it is a name, and its level is
+     * an object: `a[9999999]=1` gives `{ a: { 9999999: '1' } }` (#B1276).
      * Callers start from an object accumulator; the leaf value is assigned as given.
      *
      * @inner
@@ -14035,6 +14056,9 @@ function DataHelper(){
      * @param {Array<string>} key - the split key path, e.g. `['item','0','id']`
      * @param {number} k - current depth into `key` (callers pass 0)
      * @param {*} value - the leaf value
+     * @param {object} [budget] - `{ n: <empty list slots left> }`, updated in place; start from an
+     *   object accumulator and pass the same budget for every key of one document (#B1276). Left out,
+     *   the call gets its own budget of 1,000.
      * @returns {(object|Array)} the accumulator
      *
      * @example
@@ -14044,8 +14068,14 @@ function DataHelper(){
      *   // indexes first, then a name: one object, nothing lost
      *   var o = parseLocalObj({}, ['a','0'], 0, 'x');
      *   parseLocalObj(o, ['a','b'], 0, 'y');            // { a: { 0: 'x', b: 'y' } }
+     *
+     * @example
+     *   // one budget for the keys of one document
+     *   var budget = { n: 1000 }, d = {};
+     *   parseLocalObj(d, ['a','900'], 0, 'x', budget);  // a: a list of 901 slots, 100 left
+     *   parseLocalObj(d, ['b','900'], 0, 'y', budget);  // b: { 900: 'y' }
      */
-    var parseLocalObj = function(obj, key, k, value) {
+    var parseLocalObj = function(obj, key, k, value, budget) {
 
         // #B446 — a bracket-notation field name is client-supplied and every segment is
         // used as an assignment target below (`obj[ key[k] ] = ...`). `__proto__` is an
@@ -14063,6 +14093,37 @@ function DataHelper(){
         for (var _s = 0, _sLen = key.length; _s < _sLen; ++_s) {
             if ( key[_s] === '__proto__' || key[_s] === 'constructor' || key[_s] === 'prototype' ) {
                 return obj;
+            }
+        }
+
+        // #B1276 — a far index must not build a list of that length: `a[9999999]=1` gave a list of
+        // 10,000,000 slots with one in use, and whatever walks a list by its length paid for every
+        // slot. A document may open 1,000 empty list slots, in all: the caller that walks the
+        // document passes one budget for all its keys. A segment is a list index while it is a
+        // whole number written without a leading zero and the slots it opens fit in what is left;
+        // otherwise it is a name, and its level is made an object HERE, before the look-ahead
+        // below builds a list from it. A slot filled later is given back; those of a list that is
+        // replaced or converted are not, or a repeated pair could open them again and again.
+        // Inline, and the same text in both copies (helpers/data and the validator).
+        if ( !budget || !(budget.n >= 0) ) {
+            budget = { n: 1000 };
+        }
+        var slot = ( Array.isArray(obj) ) ? ~~key[k] : key[k];
+        if ( Array.isArray(obj) ) {
+            if ( slot >= obj.length ) {
+                budget.n -= slot - obj.length;      // the slots skipped to reach this one
+            } else if ( !(slot in obj) ) {
+                ++budget.n;                         // an empty slot is filled: given back
+            }
+        }
+        if ( /^\d+$/.test(key[k+1]) ) {
+            var level = obj[ slot ];
+            if ( !/^(0|[1-9]\d{0,14})$/.test(key[k+1]) || +key[k+1] - ( Array.isArray(level) ? level.length : 0 ) > budget.n ) {
+                if ( Array.isArray(level) ) {
+                    obj[ slot ] = Object.assign({}, level);
+                } else if ( level === null || typeof(level) == 'undefined' || typeof(level) == 'string' ) {
+                    obj[ slot ] = {};
+                }
             }
         }
 
@@ -14146,7 +14207,7 @@ function DataHelper(){
                         obj[ _key ] = Object.assign({}, obj[ _key ]);
                     }
 
-                    parseLocalObj(obj[ _key ], key, k+1, value);
+                    parseLocalObj(obj[ _key ], key, k+1, value, budget);
                 }
             }
         }
@@ -14168,6 +14229,9 @@ function DataHelper(){
      * @param {array} key - bracket-split key path, e.g. `item[0][id]` -> ['item','0','id']
      * @param {number} k - current depth (callers pass 0)
      * @param {*} value - leaf value, assigned verbatim
+     * @param {object} [budget] - `{ n: <empty list slots left> }`, updated in place; start from an
+     *   object accumulator and pass the same budget for every key of one document (#B1276). Left out,
+     *   the call gets its own budget of 1,000.
      * @returns {object|array} the accumulator
      */
     nestBracketNotationKey = parseLocalObj;
@@ -17200,16 +17264,22 @@ function ValidatorPlugin(rules, data, formId, culture) {
      *
      * Values are placed VERBATIM — no url-decode, no `"true"`/`"false"`/`"null"`
      * coercion — because the non-binary body is posted as `application/json` and the
-     * server keeps JSON keys/values as sent (#B28). A numeric next segment makes the
-     * current level an array. A level that mixes indexes and names is an object keyed
+     * server keeps JSON keys/values as sent (#B28). A next segment that is an index
+     * (see the rule below) makes the current level an array. A level that mixes indexes and names is an object keyed
      * by both, whatever came first (#B596): a name reaching a level that already holds
      * an array copies the array into an object before the walk goes on.
+     * A segment is an index while it is a whole number written without a leading zero and the
+     * document has opened at most 1,000 empty list slots; past that it is a name, and its level is
+     * an object: `a[9999999]=1` gives `{ a: { 9999999: '1' } }` (#B1276).
      *
      * @inner
      * @param {(object|Array)} obj - accumulator, mutated in place and returned
      * @param {Array<string>} key - the split key path, e.g. `item[0][id]` -> `['item','0','id']`
      * @param {number} k - current recursion depth into `key`
      * @param {*} value - the field value to assign at the leaf
+     * @param {object} [budget] - `{ n: <empty list slots left> }`, updated in place; start from an
+     *   object accumulator and pass the same budget for every key of one document (#B1276). Left out,
+     *   the call gets its own budget of 1,000.
      * @returns {(object|Array)} the accumulator (never a replacement — #B591 removed the rebind that pretended otherwise)
      *
      * @example
@@ -17221,7 +17291,7 @@ function ValidatorPlugin(rules, data, formId, culture) {
      * var o = nestBracketNotationKey({}, ['list','0','id'], 0, 'x');
      * nestBracketNotationKey(o, ['list','name'], 0, 'y'); // { list: { 0: { id: 'x' }, name: 'y' } }
      */
-    var nestBracketNotationKey = function(obj, key, k, value) {
+    var nestBracketNotationKey = function(obj, key, k, value, budget) {
 
         // #B446 — client-side twin of the server guard in helpers/data. Field names come
         // from the form / FormData, so a segment named `__proto__`, `constructor` or
@@ -17231,6 +17301,37 @@ function ValidatorPlugin(rules, data, formId, culture) {
         for (let _s = 0, _sLen = key.length; _s < _sLen; ++_s) {
             if ( key[_s] === '__proto__' || key[_s] === 'constructor' || key[_s] === 'prototype' ) {
                 return obj;
+            }
+        }
+
+        // #B1276 — a far index must not build a list of that length: `a[9999999]=1` gave a list of
+        // 10,000,000 slots with one in use, and whatever walks a list by its length paid for every
+        // slot. A document may open 1,000 empty list slots, in all: the caller that walks the
+        // document passes one budget for all its keys. A segment is a list index while it is a
+        // whole number written without a leading zero and the slots it opens fit in what is left;
+        // otherwise it is a name, and its level is made an object HERE, before the look-ahead
+        // below builds a list from it. A slot filled later is given back; those of a list that is
+        // replaced or converted are not, or a repeated pair could open them again and again.
+        // Inline, and the same text in both copies (helpers/data and the validator).
+        if ( !budget || !(budget.n >= 0) ) {
+            budget = { n: 1000 };
+        }
+        var slot = ( Array.isArray(obj) ) ? ~~key[k] : key[k];
+        if ( Array.isArray(obj) ) {
+            if ( slot >= obj.length ) {
+                budget.n -= slot - obj.length;      // the slots skipped to reach this one
+            } else if ( !(slot in obj) ) {
+                ++budget.n;                         // an empty slot is filled: given back
+            }
+        }
+        if ( /^\d+$/.test(key[k+1]) ) {
+            var level = obj[ slot ];
+            if ( !/^(0|[1-9]\d{0,14})$/.test(key[k+1]) || +key[k+1] - ( Array.isArray(level) ? level.length : 0 ) > budget.n ) {
+                if ( Array.isArray(level) ) {
+                    obj[ slot ] = Object.assign({}, level);
+                } else if ( level === null || typeof(level) == 'undefined' || typeof(level) == 'string' ) {
+                    obj[ slot ] = {};
+                }
             }
         }
 
@@ -17293,7 +17394,7 @@ function ValidatorPlugin(rules, data, formId, culture) {
                         obj[ _key ] = Object.assign({}, obj[ _key ]);
                     }
 
-                    nestBracketNotationKey(obj[ _key ], key, k+1, value);
+                    nestBracketNotationKey(obj[ _key ], key, k+1, value, budget);
                 }
             }
         }
@@ -18915,6 +19016,8 @@ function ValidatorPlugin(rules, data, formId, culture) {
                                 ? document.getElementById($target.uploadProperties.uploadTriggerId)
                                 : null;
                             var uploadGroup   = ( $uploadGroupInput && $uploadGroupInput.getAttribute('data-gina-form-upload-group') ) || 'untagged';
+                            // #B1276 — the empty list slots this FormData may open (nestBracketNotationKey)
+                            var nestBudget    = { n: 1000 };
                             for (var [key, value] of data.entries() ) {
                                 // file upload case
                                 if (value instanceof File) {
@@ -18934,7 +19037,7 @@ function ValidatorPlugin(rules, data, formId, culture) {
                                     // declarative formatDataFromString/parseObject expansion so
                                     // `item[0][id]` arrives as `item: [ { id } ]` (not a literal
                                     // JSON key). Values stay VERBATIM (no decode/coerce) — #B28.
-                                    newData = nestBracketNotationKey(newData, key.replace(/\]/g, '').split(/\[/g), 0, value);
+                                    newData = nestBracketNotationKey(newData, key.replace(/\]/g, '').split(/\[/g), 0, value, nestBudget);
                                 } else {
                                     newData[key] = value
                                 }

@@ -110,14 +110,14 @@ function nestEntries(entries) {
 describe('#B92 send(FormData) nesting — source pins', function () {
 
     it('01 - the ported helper is defined near send()', function () {
-        assert.match(mainSrc, /var nestBracketNotationKey = function\(obj, key, k, value\)/,
+        assert.match(mainSrc, /var nestBracketNotationKey = function\(obj, key, k, value, budget\)/,
             'nestBracketNotationKey helper is missing');
     });
 
     it('02 - the FormData non-File branch nests bracket keys through the helper', function () {
         // reassigns newData (parseObject-faithful: a numeric head segment can replace the accumulator)
         assert.match(dataBlockSlice,
-            /newData = nestBracketNotationKey\(newData, key\.replace\(\/\\\]\/g, ''\)\.split\(\/\\\[\/g\), 0, value\)/,
+            /newData = nestBracketNotationKey\(newData, key\.replace\(\/\\\]\/g, ''\)\.split\(\/\\\[\/g\), 0, value, nestBudget\)/,
             'the nesting call-site is missing or reshaped');
     });
 

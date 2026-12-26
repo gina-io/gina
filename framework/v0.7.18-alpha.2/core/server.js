@@ -7116,6 +7116,8 @@ function Server(options) {
                     // arrives as `item: [ { id } ]` exactly as from a JSON body. Duplicate
                     // plain names: last one wins.
                     var multipartFields = null;
+                    // #B1276 — the empty list slots this request's text fields may open (nestBracketNotationKey)
+                    var multipartBudget = { n: 1000 };
                     // #B843 (2026-10-11) — guard the busboy listeners so a throw inside the
                     // 'field', 'file' or 'finish' listener is ANSWERED, the same net #B793
                     // placed under the non-multipart parse (processRequestData). Unguarded,
@@ -7210,7 +7212,7 @@ function Server(options) {
                             multipartFields = {};
                         }
                         if ( /^(.*)\[(.*)\]/.test(name) ) {
-                            multipartFields = nestBracketNotationKey(multipartFields, name.replace(/\]/g, '').split(/\[/g), 0, value);
+                            multipartFields = nestBracketNotationKey(multipartFields, name.replace(/\]/g, '').split(/\[/g), 0, value, multipartBudget);
                         } else {
                             multipartFields[name] = value;
                         }

@@ -3017,16 +3017,22 @@ function ValidatorPlugin(rules, data, formId, culture) {
      *
      * Values are placed VERBATIM — no url-decode, no `"true"`/`"false"`/`"null"`
      * coercion — because the non-binary body is posted as `application/json` and the
-     * server keeps JSON keys/values as sent (#B28). A numeric next segment makes the
-     * current level an array. A level that mixes indexes and names is an object keyed
+     * server keeps JSON keys/values as sent (#B28). A next segment that is an index
+     * (see the rule below) makes the current level an array. A level that mixes indexes and names is an object keyed
      * by both, whatever came first (#B596): a name reaching a level that already holds
      * an array copies the array into an object before the walk goes on.
+     * A segment is an index while it is a whole number written without a leading zero and the
+     * document has opened at most 1,000 empty list slots; past that it is a name, and its level is
+     * an object: `a[9999999]=1` gives `{ a: { 9999999: '1' } }` (#B1276).
      *
      * @inner
      * @param {(object|Array)} obj - accumulator, mutated in place and returned
      * @param {Array<string>} key - the split key path, e.g. `item[0][id]` -> `['item','0','id']`
      * @param {number} k - current recursion depth into `key`
      * @param {*} value - the field value to assign at the leaf
+     * @param {object} [budget] - `{ n: <empty list slots left> }`, updated in place; start from an
+     *   object accumulator and pass the same budget for every key of one document (#B1276). Left out,
+     *   the call gets its own budget of 1,000.
      * @returns {(object|Array)} the accumulator (never a replacement — #B591 removed the rebind that pretended otherwise)
      *
      * @example
@@ -3038,7 +3044,7 @@ function ValidatorPlugin(rules, data, formId, culture) {
      * var o = nestBracketNotationKey({}, ['list','0','id'], 0, 'x');
      * nestBracketNotationKey(o, ['list','name'], 0, 'y'); // { list: { 0: { id: 'x' }, name: 'y' } }
      */
-    var nestBracketNotationKey = function(obj, key, k, value) {
+    var nestBracketNotationKey = function(obj, key, k, value, budget) {
 
         // #B446 — client-side twin of the server guard in helpers/data. Field names come
         // from the form / FormData, so a segment named `__proto__`, `constructor` or
@@ -3048,6 +3054,37 @@ function ValidatorPlugin(rules, data, formId, culture) {
         for (let _s = 0, _sLen = key.length; _s < _sLen; ++_s) {
             if ( key[_s] === '__proto__' || key[_s] === 'constructor' || key[_s] === 'prototype' ) {
                 return obj;
+            }
+        }
+
+        // #B1276 — a far index must not build a list of that length: `a[9999999]=1` gave a list of
+        // 10,000,000 slots with one in use, and whatever walks a list by its length paid for every
+        // slot. A document may open 1,000 empty list slots, in all: the caller that walks the
+        // document passes one budget for all its keys. A segment is a list index while it is a
+        // whole number written without a leading zero and the slots it opens fit in what is left;
+        // otherwise it is a name, and its level is made an object HERE, before the look-ahead
+        // below builds a list from it. A slot filled later is given back; those of a list that is
+        // replaced or converted are not, or a repeated pair could open them again and again.
+        // Inline, and the same text in both copies (helpers/data and the validator).
+        if ( !budget || !(budget.n >= 0) ) {
+            budget = { n: 1000 };
+        }
+        var slot = ( Array.isArray(obj) ) ? ~~key[k] : key[k];
+        if ( Array.isArray(obj) ) {
+            if ( slot >= obj.length ) {
+                budget.n -= slot - obj.length;      // the slots skipped to reach this one
+            } else if ( !(slot in obj) ) {
+                ++budget.n;                         // an empty slot is filled: given back
+            }
+        }
+        if ( /^\d+$/.test(key[k+1]) ) {
+            var level = obj[ slot ];
+            if ( !/^(0|[1-9]\d{0,14})$/.test(key[k+1]) || +key[k+1] - ( Array.isArray(level) ? level.length : 0 ) > budget.n ) {
+                if ( Array.isArray(level) ) {
+                    obj[ slot ] = Object.assign({}, level);
+                } else if ( level === null || typeof(level) == 'undefined' || typeof(level) == 'string' ) {
+                    obj[ slot ] = {};
+                }
             }
         }
 
@@ -3110,7 +3147,7 @@ function ValidatorPlugin(rules, data, formId, culture) {
                         obj[ _key ] = Object.assign({}, obj[ _key ]);
                     }
 
-                    nestBracketNotationKey(obj[ _key ], key, k+1, value);
+                    nestBracketNotationKey(obj[ _key ], key, k+1, value, budget);
                 }
             }
         }
@@ -4732,6 +4769,8 @@ function ValidatorPlugin(rules, data, formId, culture) {
                                 ? document.getElementById($target.uploadProperties.uploadTriggerId)
                                 : null;
                             var uploadGroup   = ( $uploadGroupInput && $uploadGroupInput.getAttribute('data-gina-form-upload-group') ) || 'untagged';
+                            // #B1276 — the empty list slots this FormData may open (nestBracketNotationKey)
+                            var nestBudget    = { n: 1000 };
                             for (var [key, value] of data.entries() ) {
                                 // file upload case
                                 if (value instanceof File) {
@@ -4751,7 +4790,7 @@ function ValidatorPlugin(rules, data, formId, culture) {
                                     // declarative formatDataFromString/parseObject expansion so
                                     // `item[0][id]` arrives as `item: [ { id } ]` (not a literal
                                     // JSON key). Values stay VERBATIM (no decode/coerce) — #B28.
-                                    newData = nestBracketNotationKey(newData, key.replace(/\]/g, '').split(/\[/g), 0, value);
+                                    newData = nestBracketNotationKey(newData, key.replace(/\]/g, '').split(/\[/g), 0, value, nestBudget);
                                 } else {
                                     newData[key] = value
                                 }

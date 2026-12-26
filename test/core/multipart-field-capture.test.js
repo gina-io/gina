@@ -84,7 +84,7 @@ describe('01 - multipart field capture: server.js source pins (#B92-adjacent)', 
 
     it('bracket-notation names are nested through the data helper alias, values verbatim', function() {
         assert.ok(
-            active.indexOf("multipartFields = nestBracketNotationKey(multipartFields, name.replace(/\\]/g, '').split(/\\[/g), 0, value)") > -1,
+            active.indexOf("multipartFields = nestBracketNotationKey(multipartFields, name.replace(/\\]/g, '').split(/\\[/g), 0, value, multipartBudget)") > -1,
             'per-entry nesting through nestBracketNotationKey'
         );
     });
