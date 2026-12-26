@@ -131,8 +131,11 @@ module.exports = function(session, bundle){
     /**
      * Attempt to fetch session by the given `sid`.
      *
+     * A session that is not stored settles `fn()`. An error of the driver settles `fn(err)`, so that
+     * the request fails instead of going on without its session (#B1313).
+     *
      * @param {String} sid
-     * @param {Function} fn
+     * @param {Function} fn - `fn(err, session)`
      * @api public
      */
 
@@ -143,7 +146,7 @@ module.exports = function(session, bundle){
         console.debug('[SessionStore v4] GET "' + sid + '"');
 
 
-        var err = false, result = null, data = null;
+        var result = null, data = null;
         // this.client.get(sid, function(err, data){
         //     //Handle Key Not Found error
         //     if (err && err.code == 13) {
@@ -165,15 +168,17 @@ module.exports = function(session, bundle){
 
         try {
             data = await this.client.get(sid)
-        } catch (_err) {
-            err = _err;
-            if (!err.code)
-                err.code = 'ENOENT';
+        } catch (getErr) {
+            // #B1313 - only a missing document is an absent session. Every other error of the
+            // driver (a timeout, a lost connection) goes to the callback as it is. This used to
+            // stamp the code ENOENT on all of them, since the driver's errors carry no code, and
+            // express-session reads ENOENT as « no session found »: a signed-in visitor got a new
+            // anonymous session, and kept it once the database was back.
+            if ( sessionRecord.isNamed(getErr, 'DocumentNotFoundError') ) {
+                return fn();
+            }
+            return fn(getErr || new Error('['+ bundle +'][SessionStore v4] Could not read the session'));
         }
-        if (err && err.code == 13) {
-            return fn();
-        }
-        if (err) return fn(err);
         if (!data || !data.value) return fn();
         // Handle the case where data.value is
         // already a parsed object (Couchbase Node.js SDK 4.x JsonTranscoder
