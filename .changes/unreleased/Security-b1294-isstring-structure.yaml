@@ -1,0 +1,3 @@
+kind: Security
+body: '`isString`, and so a `dto.string()` field, refuses an object or a list (*Must be a string*). It answered valid for them, and applied no length bound: a JSON structure, a field sent as `name[key]`, or a form value that is itself JSON reached the action as an object or a list. `isEmail`, `isJsonWebToken` and `isBic` test a text only: they read a list of one element as its text, and `isJsonWebToken` accepted a number such as `1.5`. A number or a boolean still passes `isString`, and no length bound applies to it: check its type in the action. Restart the bundle, and re-bake the bundles that serve the browser validator (#B1294).'
+time: 2026-12-26T23:40:27+01:00

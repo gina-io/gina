@@ -313,7 +313,11 @@ function ValidatorPlugin(rules, data, formId, culture) {
      * bracket-named peers keep resolving exactly as before, and an all-flat
      * payload synthesizes nothing (identity). An alias is only added when
      * its key is still free, so a caller that already posts the dotted form
-     * keeps its own entry untouched.
+     * keeps its own entry untouched. A key named `__proto__`, or a bracket key
+     * with a segment of that name, gets no alias (#B1285): it is not a field.
+     * A field more than 64 levels below its root gets none either (#B1307), the
+     * limit that a field name has (#B1300), nor one under a dotted name of more than
+     * 1,024 characters, because each alias holds that name: no rule reaches it.
      *
      * @inner
      * @private
@@ -324,9 +328,14 @@ function ValidatorPlugin(rules, data, formId, culture) {
      *   { kind: 'nested', rootKey, path }
      */
     var backendAliasAugment = function (fields, data) {
-        var aliases = { count: 0, map: {} };
+        // #B1285 — no prototype: a field name is looked up in this map
+        var aliases = { count: 0, map: Object.create(null) };
         var addNestedLeafAliases = function (rootKey, base, obj, pathSoFar) {
+            // #B1307 — 65 segments at most, the limit of a field name (#B1300), and a name that a rule can hold
+            if ( pathSoFar.length > 64 || base.length > 1024 ) { return }
             for (var subKey in obj) {
+                // #B1285 — `__proto__` is never a field name
+                if ( subKey === '__proto__' ) { continue }
                 var aliasPath = pathSoFar.concat(subKey);
                 var subAlias = base + '.' + subKey;
                 if ( backendIsPlainObject(obj[subKey]) ) {
@@ -340,6 +349,8 @@ function ValidatorPlugin(rules, data, formId, culture) {
         };
         var key = null, alias = null;
         for (key in data) {
+            // #B1285 — `__proto__` is never a field name, nor a segment of one
+            if ( key.replace(/\]/g, '').split(/\[/g).indexOf('__proto__') > -1 ) { continue }
             if ( /\[/.test(key) ) {
                 alias = key.replace(/\[/g, '.').replace(/\]/g, '');
                 if ( typeof(fields[alias]) == 'undefined' ) {
@@ -385,7 +396,8 @@ function ValidatorPlugin(rules, data, formId, culture) {
      * original leaf too, an alias a transform rewrote wins over the raw
      * value. Parents emptied BY AN EXCLUSION are pruned along that alias's
      * path only — an empty object the caller posted is not this function's
-     * to remove.
+     * to remove. A path is followed through OWN properties only (#B1285), and
+     * a list is written only at a slot it already holds (#B1291).
      *
      * @inner
      * @private
@@ -422,9 +434,13 @@ function ValidatorPlugin(rules, data, formId, culture) {
                 ? meta.original.replace(/\]/g, '').split(/\[/g)
                 : meta.path;
             var sLen = segments.length - 1;
+            // #B1285 — the path is followed through OWN properties only: an inherited member is
+            // not a level of the data
+            // was: parent = parent[ segments[s] ];
+            // (the pruning walk below follows the same path, so it needs no test of its own)
             var parent = data, s = 0;
             for (; s < sLen && parent; ++s) {
-                parent = parent[ segments[s] ];
+                parent = Object.prototype.hasOwnProperty.call(parent, segments[s]) ? parent[ segments[s] ] : null;
             }
             if ( !parent || typeof(parent) != 'object' ) {
                 continue;
@@ -447,7 +463,10 @@ function ValidatorPlugin(rules, data, formId, culture) {
                         break;
                     }
                 }
-            } else {
+            // #B1291 — a list is written at a slot it already holds: never its `length`, never a slot
+            // past its end (one such write made a list of 4,294,967,295 slots)
+            // was: } else {
+            } else if ( !Array.isArray(parent) || ( /^(0|[1-9]\d*)$/.test(segments[sLen]) && +segments[sLen] < parent.length ) ) {
                 parent[ segments[sLen] ] = aliasValue;
             }
         }
@@ -462,7 +481,8 @@ function ValidatorPlugin(rules, data, formId, culture) {
      * and nested-authored rule keys join through synthesized dotted aliases
      * (see backendAliasAugment above); verdict keys and the data egress are
      * restored to the original addressing before returning. The no-rules
-     * branch is untouched and keeps returning the payload verbatim.
+     * branch is untouched and keeps returning the payload verbatim. An own
+     * `__proto__` key of the payload is never a field (#B1285).
      *
      * @inner
      * @private
@@ -479,6 +499,8 @@ function ValidatorPlugin(rules, data, formId, culture) {
         var fields = {};
 
         for (var field in data) {
+            // #B1285 — `__proto__` is never a field: this write would set the prototype of the map
+            if ( field === '__proto__' ) { continue }
             fields[field] = data[field]
         }
 
@@ -3024,6 +3046,9 @@ function ValidatorPlugin(rules, data, formId, culture) {
      * A segment is an index while it is a whole number written without a leading zero and the
      * document has opened at most 1,000 empty list slots; past that it is a name, and its level is
      * an object: `a[9999999]=1` gives `{ a: { 9999999: '1' } }` (#B1276).
+     * A segment names a key of the document's own: `toString[x]=1` gives `{ toString: { x: '1' } }`.
+     * A level that is not an object or a list (a number, a boolean) takes no nested field (#B1288).
+     * A path of more than 65 segments (64 brackets) is dropped, like a reserved one (#B1300).
      *
      * @inner
      * @param {(object|Array)} obj - accumulator, mutated in place and returned
@@ -3046,6 +3071,12 @@ function ValidatorPlugin(rules, data, formId, culture) {
      */
     var nestBracketNotationKey = function(obj, key, k, value, budget) {
 
+        // #B1300 — a name nests 64 levels at most (65 segments); a deeper one is dropped whole,
+        // like a reserved one. Inline, and the same text in both copies.
+        if ( key.length > 65 ) {
+            return obj;
+        }
+
         // #B446 — client-side twin of the server guard in helpers/data. Field names come
         // from the form / FormData, so a segment named `__proto__`, `constructor` or
         // `prototype` would assign through to Object.prototype for the whole page. Drop
@@ -3055,6 +3086,18 @@ function ValidatorPlugin(rules, data, formId, culture) {
             if ( key[_s] === '__proto__' || key[_s] === 'constructor' || key[_s] === 'prototype' ) {
                 return obj;
             }
+        }
+
+        // #B1288 — a level is an object or a list, and a segment names one of ITS OWN keys.
+        // `obj[ key[k] ]` reads through the prototype chain: on `{}` the segment `toString`,
+        // `hasOwnProperty` or gina's `count` read as a function, the walk went into it and the
+        // last segment was assigned there, on a function that the whole process shares; under a
+        // number or a boolean (a JSON value) the walk reached the methods of its prototype the
+        // same way. A function, a number or a boolean is never a level: the nested field is
+        // ignored (a text in the way is replaced, as before). A member that the level only inherits is absent: the segment gets a slot of
+        // its own (`toString[x]=1` gives `{ toString: { x: '1' } }`). Inline, as the guard above.
+        if ( obj === null || typeof(obj) != 'object' ) {
+            return obj;
         }
 
         // #B1276 — a far index must not build a list of that length: `a[9999999]=1` gave a list of
@@ -3078,7 +3121,8 @@ function ValidatorPlugin(rules, data, formId, culture) {
             }
         }
         if ( /^\d+$/.test(key[k+1]) ) {
-            var level = obj[ slot ];
+            // #B1288 — was: var level = obj[ slot ];
+            var level = ( Object.prototype.hasOwnProperty.call(obj, slot) ) ? obj[ slot ] : undefined;
             if ( !/^(0|[1-9]\d{0,14})$/.test(key[k+1]) || +key[k+1] - ( Array.isArray(level) ? level.length : 0 ) > budget.n ) {
                 if ( Array.isArray(level) ) {
                     obj[ slot ] = Object.assign({}, level);
@@ -3098,7 +3142,8 @@ function ValidatorPlugin(rules, data, formId, culture) {
                 // earlier segment set to `null` cannot hold children, so descending into it threw.
                 // Treat null like a string slot — replace with a fresh container and descend. Pinned
                 // identical to the server by test/core/validator-send-formdata-nesting.test.js.
-                if ( obj[ key[k] ] === null || typeof(obj[ key[k] ]) == 'undefined' || typeof(obj[ key[k] ]) == 'string' ) {
+                // #B1288 — was: if ( obj[ key[k] ] === null || typeof(obj[ key[k] ]) == 'undefined' || typeof(obj[ key[k] ]) == 'string' ) {
+                if ( !Object.prototype.hasOwnProperty.call(obj, key[k]) || obj[ key[k] ] === null || typeof(obj[ key[k] ]) == 'undefined' || typeof(obj[ key[k] ]) == 'string' ) {
                     if ( Array.isArray(obj) ) {
                         // index
                         _key = ~~key[k];
@@ -3106,6 +3151,13 @@ function ValidatorPlugin(rules, data, formId, culture) {
                     } else {
                         obj[ key[k] ] = ( /^\d+$/.test(key[k+1]) ) ? [] : {};
                     }
+                }
+
+                // #B1288 — from here the slot is the level's own, or the walk stops: a level that could
+                // not take the key (a frozen one, or a getter it inherits, as a Buffer's `buffer`) still
+                // shows what it inherits, and that is neither walked nor assigned
+                if ( !Object.prototype.hasOwnProperty.call(obj, _key) ) {
+                    return obj;
                 }
 
                 // Assigning value
@@ -4785,6 +4837,9 @@ function ValidatorPlugin(rules, data, formId, culture) {
                                     };
 
                                     ++b;
+                                } else if ( key.split('[', 66).length > 65 ) {
+                                    // #B1300 — more than 64 `[`: dropped, as the server does (see nestBracketNotationKey)
+                                    continue;
                                 } else if ( /^(.*)\[(.*)\]/.test(key) ) {
                                     // #B92 — nest bracket-notation names per entry, mirroring the
                                     // declarative formatDataFromString/parseObject expansion so

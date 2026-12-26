@@ -114,7 +114,7 @@ describe('01 - source pins (comment-stripped: the fix\'s own comments name the p
     });
 
     it('the #B245 global flag survives the guard restoration', function () {
-        assert.match(FV_SRC, /this\.value\.replace\(\/\^\\s\+\|\\s\+\$\/g, ''\)/);
+        assert.match(FV_SRC, /this\.value = this\.value\.trim\(\);/);
     });
 });
 

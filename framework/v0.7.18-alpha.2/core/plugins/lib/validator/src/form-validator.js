@@ -195,10 +195,15 @@ function escapeRegExp(text) {
  * // -> ("x$a") === ("x$a")   — the `$a` inside the value is not resolved again
  */
 function substituteFieldTokens(text, names, resolve) {
-    var list = [], i = 0, name = null;
+    // #B1305 — only a name that the text refers to can match: the others are not listed
+    // was: name !== '' && list.indexOf(name) < 0
+    var list = [], i = 0, name = null, source = String(text);
+    if ( source.indexOf('$') < 0 ) {
+        return text;
+    }
     for (; i < names.length; i++) {
         name = String(names[i]);
-        if ( name !== '' && list.indexOf(name) < 0 ) {
+        if ( name !== '' && source.indexOf('$' + name) > -1 && list.indexOf(name) < 0 ) {
             list.push(name);
         }
     }
@@ -1799,7 +1804,8 @@ function FormValidatorUtil(data, $fields, xhrOptions, fieldsSet, culture) {
                                 isValid = false;
                             } else {
                                 var _scsParseOperand = function(s) {
-                                    var _t = s.replace(/^\s+|\s+$/g, '');
+                                    // #B1305 — was: s.replace(/^\s+|\s+$/g, '')
+                                    var _t = s.trim();
                                     if (_t === 'null')      return null;
                                     if (_t === 'undefined') return undefined;
                                     if (_t === 'true')      return true;
@@ -1938,8 +1944,9 @@ function FormValidatorUtil(data, $fields, xhrOptions, fieldsSet, culture) {
             // see the #B87 note on the `query` rule) reached .toLowerCase() and
             // threw, and the rule driver RE-THROWS, so the whole validation pass
             // died. Non-strings now pass through untouched and the regex below
-            // adjudicates them (measured: every non-string tests false, so this
-            // records an invalid — it does not open a #B199-style silent bypass).
+            // adjudicates them: it refuses every non-string (since #B1294 by a type test: the
+            // expression alone read a list of one element as its text), so this records an
+            // invalid — it does not open a #B199-style silent bypass.
             this.value      = local['data'][this.name] = (this.value && typeof(this.value) == 'string') ? this.value.toLowerCase() : this.value;
             // Apply on current field upper -> lower
             if (
@@ -1953,7 +1960,8 @@ function FormValidatorUtil(data, $fields, xhrOptions, fieldsSet, culture) {
 
 
             var rgx         = /^(([^<>()[\]\\.,;:\s@\"]+(\.[^<>()[\]\\.,;:\s@\"]+)*)|(\".+\"))@((\[[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\])|(([a-zA-Z\-0-9]+\.)+[a-zA-Z]{2,}))$/;
-            var isValid     = rgx.test(this['value']) ? true : false;
+            // #B1294 — was: rgx.test(this['value']) ? true : false; a list of one element was read as its text
+            var isValid     = ( typeof(this['value']) == 'string' && rgx.test(this['value']) ) ? true : false;
             var errors      = self[this['name']]['errors'] || {};
 
             // #B78 - an empty value is adjudicated by isRequired alone: bypass on empty so a
@@ -1999,8 +2007,11 @@ function FormValidatorUtil(data, $fields, xhrOptions, fieldsSet, culture) {
                 this.target.value = this.value;
             }
 
-            var rgx         = /^[A-Za-z0-9-_=]+\.[A-Za-z0-9-_=]+\.?[A-Za-z0-9-_.+/=]*$/;
-            var isValid     = rgx.test(this['value']) ? true : false;
+            // #B1305 — the same texts accepted, each character read once
+            // was: /^[A-Za-z0-9-_=]+\.[A-Za-z0-9-_=]+\.?[A-Za-z0-9-_.+/=]*$/
+            var rgx         = /^[A-Za-z0-9-_=]+\.[A-Za-z0-9-_=][A-Za-z0-9-_.+/=]*$/;
+            // #B1294 — was: rgx.test(this['value']) ? true : false; a list of one element was read as its text
+            var isValid     = ( typeof(this['value']) == 'string' && rgx.test(this['value']) ) ? true : false;
             var errors      = self[this['name']]['errors'] || {};
 
             // #B78 - an empty value is adjudicated by isRequired alone: bypass on empty so a
@@ -2135,11 +2146,11 @@ function FormValidatorUtil(data, $fields, xhrOptions, fieldsSet, culture) {
          */
         self[el]['isBic'] = function() {
 
-            // #B200 - non-strings are adjudicated by the regex (every
-            // non-string coerces to a string that fails the shape), so they
-            // record an invalid - they never throw into the rule driver.
+            // #B200 - a non-string records an invalid and never throws into the rule
+            // driver (since #B1294 by the type test below).
             var rgx         = /^[A-Za-z]{4}[A-Za-z]{2}[A-Za-z0-9]{2}([A-Za-z0-9]{3})?$/;
-            var isValid     = rgx.test(this['value']) ? true : false;
+            // #B1294 — was: rgx.test(this['value']) ? true : false; a list of one element was read as its text
+            var isValid     = ( typeof(this['value']) == 'string' && rgx.test(this['value']) ) ? true : false;
             var errors      = self[this['name']]['errors'] || {};
 
             // #B78 - an empty value is adjudicated by isRequired alone: bypass on empty so a
@@ -2736,6 +2747,8 @@ function FormValidatorUtil(data, $fields, xhrOptions, fieldsSet, culture) {
          *      "isString": [7, 7] // Means strictly equal to 7 chars length
          *  }
          * }
+         * An object or a list is refused with the `isString` label (#B1294). A number or a boolean is
+         * not refused, and no length bound applies to it.
          * @param {number|undefined} [ minLength ]
          * @param {number} [ maxLength ]
          * */
@@ -2776,7 +2789,20 @@ function FormValidatorUtil(data, $fields, xhrOptions, fieldsSet, culture) {
                     // #B78 - required+empty is adjudicated by isRequired alone; keep the field
                     // invalid (isValid stays false) but do NOT pile on a second 'must be a string' message.
                 } else if (!isValid && !errors['isRequired']) {
-                    isValid = true;
+                    // #B1294 — an object or a list is never a string: refuse it. This arm answered
+                    // « valid » for EVERY value that is not a string, so an object or a list passed
+                    // `isString` and its length bounds, in a rule set and on a `dto.string()` field
+                    // alike. Still passing here, as before: the empty string, null and an absent
+                    // value (left to isRequired); a boolean or a number (the query parser and the
+                    // checkbox collector make booleans of a visitor's text, a number comes from a
+                    // JSON body or from an earlier rule of the same field); and the Date that
+                    // `isDate` leaves on the field.
+                    // was: isValid = true;
+                    if ( val !== null && typeof(val) == 'object' && !(val instanceof Date) ) {
+                        errors['isString'] = replace(this['error'] || local.errorLabels['isString'], this, 'isString');
+                    } else {
+                        isValid = true;
+                    }
                 }
 
                 if ( !isMinLength || !isMaxLength) {
@@ -3091,7 +3117,9 @@ function FormValidatorUtil(data, $fields, xhrOptions, fieldsSet, culture) {
                     // was: this.value = this.value.replace(/^\s+|\s+$/, '');
                     // #B245 - without the global flag, replace() rewrote only the FIRST
                     // match: "  x  " came back "x  " (leading stripped, trailing kept).
-                    this.value = this.value.replace(/^\s+|\s+$/g, '');
+                    // #B1305 — the same characters, the text read once
+                    // was: this.value = this.value.replace(/^\s+|\s+$/g, '');
+                    this.value = this.value.trim();
                     local.data[this.name] = local.data[this.name] = this.value;
                 }
                 return self[this.name]

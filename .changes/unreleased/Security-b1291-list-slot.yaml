@@ -1,0 +1,3 @@
+kind: Security
+body: 'The server form validator writes the outcome of a field back into a list only at a slot that the list holds: a field sent as `a[length]`, or at an index past the end of a list `a` sent in the same body, is not written into it. Restart the bundle (#B1291).'
+time: 2026-12-26T23:40:27+01:00

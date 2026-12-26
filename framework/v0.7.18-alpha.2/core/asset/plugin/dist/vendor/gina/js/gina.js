@@ -2526,8 +2526,8 @@ function Merge() {
      * copy (polyfill.js) copies only enumerable own keys and keeps an own
      * `undefined`, which can only stop its scan sooner, so a true answer holds there
      * too. For the one key name the two copies treat apart, `'undefined'`, for
-     * `'__proto__'` (neither copy can hold it as an own key: the write runs the
-     * accessor, so the loop reads the prototype) and for a `keyComparison` that is
+     * `'__proto__'` (both copies leave that own key out, so the loop reads the
+     * prototype) and for a `keyComparison` that is
      * not a string, the answer is false. Only a string,
      * boolean, null or non-NaN number key can be matched; any other key returns
      * false, and the loop decides, as before.
@@ -2544,29 +2544,36 @@ function Merge() {
      * collectionAddsNothing([{ id: 'c' }], [{ id: 'a' }], 'id')              // false
      */
     var collectionAddsNothing = function(options, newTarget, keyComparison) {
-        var ids = new Set(), t = 0, tLen = newTarget.length, n = 0, nLen = options.length, el = null, key = null;
+        var ids = new Set(), t = 0, tLen = newTarget.length, n = 0, nLen = options.length, el = null, key = null, proto = null, ctor = null;
         // the server's JSON.clone skips an own key named 'undefined' and the browser's
         // copies it: for that name, or a key that is not a string, the loop decides
         if ( typeof(keyComparison) != 'string' || keyComparison === 'undefined' ) { return false }
-        // an own key named '__proto__' (JSON.parse yields one) is written through the
-        // Object.prototype accessor by both clones, so a clone never holds it as data
-        // and the loop reads the prototype where this check reads the value
+        // an own key named '__proto__' (JSON.parse yields one) is left out by both clones
+        // (#B1278), so the loop reads the prototype where this check reads the value
         if ( keyComparison === '__proto__' ) { return false }
         for (; t < tLen; ++t) {
             // the loop's own id list skips the same null slots
             if (newTarget[t] == null) { continue }
-            ids.add(newTarget[t][keyComparison]);
+            // #B1281 — by the key of `heldKey`; was: ids.add(newTarget[t][keyComparison])
+            key = newTarget[t][keyComparison];
+            ids.add( ( typeof(key) == 'number' ) ? '#' + key : ( typeof(key) == 'string' ) ? '"' + key : key );
         }
         for (; n < nLen; ++n) {
             el = options[n];
             // a null element stops the loop's scan: nothing after it is read
             if (el == null) { return true }
-            if ( typeof(el) != 'object' || ( el.constructor != Object && el.constructor != Array ) ) {
+            // #B1278 — the class as JSON.clone reads it: the function that the prototype names,
+            // never an own field named `constructor`
+            proto = ( typeof(el) == 'object' ) ? Object.getPrototypeOf(el) : null;
+            ctor  = (proto) ? proto.constructor : undefined;
+            if ( el === Object.prototype || ( typeof(ctor) != 'function' && typeof(ctor) != 'undefined' ) ) { ctor = Object }
+            // was: if ( typeof(el) != 'object' || ( el.constructor != Object && el.constructor != Array ) ) {
+            if ( ctor !== Object && ctor !== Array ) {
                 // JSON.clone hands back anything but a plain object or array as is
                 key = el[keyComparison];
             } else if ( !hasOwn.call(el, keyComparison) ) {
                 // the clone holds only own keys
-                key = ( el.constructor == Array ) ? [][keyComparison] : {}[keyComparison];
+                key = ( Array.isArray(el) ) ? [][keyComparison] : {}[keyComparison];
             } else {
                 key = el[keyComparison];
                 if ( typeof(key) == 'undefined' ) { key = null }
@@ -2584,7 +2591,7 @@ function Merge() {
             ) {
                 return false
             }
-            if ( !ids.has(key) ) { return false }
+            if ( !ids.has( ( typeof(key) == 'number' ) ? '#' + key : ( typeof(key) == 'string' ) ? '"' + key : key ) ) { return false }
         }
         return true
     };
@@ -2605,6 +2612,176 @@ function Merge() {
      */
     var isNaNElement = function(x) {
         return x !== x;
+    };
+
+    /**
+     * #B1281 — the key under which a value is kept in a Map or a Set of this file: a number or a
+     * text by a text of its own, anything else by itself. Two values share a key when `===` finds
+     * them equal (`0` and `-0`), and `NaN` has one. A number, or a text that reads as one, is
+     * never a key as it is: keep it so (`test/lib/merge-long-lists-b1281.test.js`, 02.10).
+     *
+     * @inner
+     * @private
+     * @param {*} value
+     * @returns {*} the key
+     *
+     * @example
+     * heldKey(1)   // '#1'
+     * heldKey('1') // '"1'
+     */
+    var heldKey = function(value) {
+        return ( typeof(value) == 'number' ) ? '#' + value : ( typeof(value) == 'string' ) ? '"' + value : value;
+    };
+
+    /**
+     * #B1281 — the ids that a merged collection holds: the `add` and `has` of a Set, under `heldKey`.
+     *
+     * @inner
+     * @private
+     * @constructor
+     * @param {Array} ids - The ids held at the start
+     *
+     * @example
+     * new IdSet([1, 'a']).has(1) // true
+     */
+    var IdSet = function(ids) {
+        this.keys = new Set();
+        for (var i = 0, len = ids.length; i < len; ++i) { this.add(ids[i]) }
+    };
+    IdSet.prototype.add = function(id) { this.keys.add(heldKey(id)) };
+    IdSet.prototype.has = function(id) { return this.keys.has(heldKey(id)) };
+
+    /**
+     * #B1281 — above this number of elements, the two lists together, `mergeArray` hands two
+     * plain lists to `mergeLongArrays`. Shorter ones keep the loops below.
+     *
+     * @constant
+     * @type {number}
+     * @private
+     */
+    var LONG_LIST = 32;
+
+    /**
+     * #B1281 — true when both lists start with an object that carries the comparison key:
+     * the collections that `mergeArray` compares on that key.
+     *
+     * @inner
+     * @private
+     * @param {Array}  options       - Source array
+     * @param {Array}  target        - Target array
+     * @param {string} keyComparison - The key a collection is compared on
+     * @returns {boolean} true for a pair of collections
+     *
+     * @example
+     * isCollectionPair([{ id: 1 }], [{ id: 2 }], 'id') // true
+     * isCollectionPair([1, 2], [{ id: 2 }], 'id')      // false
+     */
+    var isCollectionPair = function(options, target, keyComparison) {
+        var isKeyed = function(first) {
+            return ( first && typeof(first) == 'object' && typeof(first[keyComparison]) != 'undefined' ) ? true : false;
+        };
+        return isKeyed(options[0]) && isKeyed(target[0]);
+    };
+
+    /**
+     * #B1281 — what the non-override branch of `mergeArray` does with two plain lists, reading
+     * each list once: the number of copies of every value in the result, and in the part of the
+     * source already read, is kept in a `Map` instead of being counted again for each element.
+     * The result, its order, the identity of its elements and what is written into `target` are
+     * those of the loops of `mergeArray` (`test/lib/merge-long-lists-b1281.test.js` runs both on
+     * the same lists): keep the two in step.
+     *
+     * A `Map` matches as `===` does, but for `NaN`: each `NaN` of the target is kept, and one of
+     * the source is pushed only when the result holds none (#B1091).
+     *
+     * @inner
+     * @private
+     * @param {Array}  options       - Source array
+     * @param {Array}  target        - Target array (its holes are filled in place, as in `mergeArray`)
+     * @param {string} keyComparison - The key a collection is compared on
+     * @returns {Array} the merged list
+     *
+     * @example
+     * mergeLongArrays([25, 25, 'b'], [25, 'a'], 'id') // [25, 'a', 25, 'b']
+     */
+    var mergeLongArrays = function(options, target, keyComparison) {
+        var result = [], held = new Map(), read = new Map(), a = 0, k = null, x = null, y = null, key = null, isPlain = false, names = null, localKeyComparison = null;
+        // the copies of a value in the result; an object is never looked up, so it is not counted
+        var count = function(value, by) {
+            if ( typeof(value) == 'object' && value !== null ) { return }
+            var heldAs = heldKey(value);
+            held.set(heldAs, ( held.get(heldAs) || 0 ) + by);
+        };
+        var push = function(value) {
+            result.push(value);
+            count(value, 1);
+        };
+        var put = function(index, value) {
+            if ( index in result ) { count(result[index], -1) }
+            result[index] = value;
+            count(value, 1);
+        };
+        // the target's values, each once; its objects are not merged (see mergeArray)
+        for (; a < target.length; ++a) {
+            x = target[a];
+            if ( ( typeof(x) != 'object' || !x ) && ( x !== x || !held.get(heldKey(x)) ) ) { push(x) }
+        }
+        for (a = 0; a < options.length; ++a) {
+            x = options[a];
+            names = ( typeof(x) == 'object' && x !== null && !Array.isArray(x) ) ? Object.getOwnPropertyNames(x) : null;
+            localKeyComparison = ( names && names[0] ) ? names[0] : null;
+
+            // an object of the source fills a hole of the target (#B226, #B437)
+            if ( typeof(result[a]) == 'undefined' && typeof(x) == 'object' && x !== null ) {
+                if ( result !== target ) {
+                    result = target;
+                    held.clear();
+                    for (k = 0; k < target.length; ++k) {
+                        if ( k in target ) { count(target[k], 1) }
+                    }
+                }
+                if ( typeof(result[a]) == 'undefined' ) { put(a, {}) }
+                if ( result[a] !== null && typeof(result[a]) == 'object' ) {
+                    for (k in x) {
+                        // #B446, #B849
+                        if ( isUnsafeMergeKey(k) ) { continue }
+                        if ( !hasOwn.call(result[a], k) ) { result[a][k] = x[k] }
+                    }
+                }
+                continue
+            }
+
+            isPlain = ( typeof(x) != 'object' || !x );
+            key     = ( isPlain ) ? heldKey(x) : null;
+            // a number that the source repeats more often than the result holds it (#B436)
+            if ( typeof(x) == 'number' && x === x ) {
+                read.set(key, ( read.get(key) || 0 ) + 1);
+                if ( held.get(key) && read.get(key) > held.get(key) ) {
+                    push(x);
+                    continue
+                }
+            }
+
+            y = target[a];
+            if (
+                y != null && !/null/i.test(y) && x != null
+                && typeof(y[keyComparison]) != 'undefined'
+                && typeof(x[keyComparison]) != 'undefined'
+                && y[keyComparison] == x[keyComparison]
+            ) {
+                put(a, y);
+            } else if ( isPlain && !held.get(key) ) {
+                push(x);
+            } else if (
+                y != null && !/null/i.test(y) && x != null
+                && typeof(y[localKeyComparison]) != 'undefined'
+                && typeof(x[localKeyComparison]) != 'undefined'
+                && y[localKeyComparison] == x[localKeyComparison]
+            ) {
+                put(a, y);
+            }
+        }
+        return result;
     };
 
     /**
@@ -2673,7 +2850,7 @@ function Merge() {
                     newTargetIds.push(newTarget[nt][keyComparison]);
                 }
                 // #B1078 — the ids in a Set for the membership tests below (NaN is never found, as with indexOf)
-                var newTargetIdSet = new Set(newTargetIds);
+                var newTargetIdSet = new IdSet(newTargetIds);
 
                 var _options    = JSON.clone(options);
                 var index       = 0;
@@ -2763,7 +2940,15 @@ function Merge() {
             }
         }
 
-        if (newTarget.length == 0 && target.length > 0) {
+        // #B1281 — two plain lists that are long together are merged by reading each one once; a pair
+        // of collections is rebuilt from the target below, so it needs no list of its values here
+        // was: if (newTarget.length == 0 && target.length > 0) {
+        var isCollection = isCollectionPair(options, target, keyComparison);
+        if ( !isCollection && target.length > 0 && options.length + target.length > LONG_LIST ) {
+            newTarget = mergeLongArrays(options, target, keyComparison);
+            return newTarget;
+        }
+        if (!isCollection && newTarget.length == 0 && target.length > 0) {
             // ok, but don't merge objects
             a = 0;
             for (; a < target.length; ++a ) {
@@ -2810,7 +2995,7 @@ function Merge() {
                 }
                 // #B1078 — the ids in a Set, for the membership test below. `indexOf` never
                 // finds NaN (NaN !== NaN): the test skips the Set for it, as before.
-                var newTargetIdSet = new Set(newTargetIds);
+                var newTargetIdSet = new IdSet(newTargetIds);
                 a = 0;
                 for (; a < aLen; ++a) {
 
@@ -2839,6 +3024,9 @@ function Merge() {
 
                                     break end;
                                 }
+                                // #B1284 — the result holds this key already: the element can never be
+                                // pushed nor end a scan, so no later scan starts from it again
+                                next = n+1;
 
                             } else if( _options[n] != null && typeof(_options[n][keyComparison]) != 'undefined' && _options[n][keyComparison] === newTarget[a][keyComparison] ) {
 
@@ -3391,10 +3579,15 @@ function escapeRegExp(text) {
  * // -> ("x$a") === ("x$a")   — the `$a` inside the value is not resolved again
  */
 function substituteFieldTokens(text, names, resolve) {
-    var list = [], i = 0, name = null;
+    // #B1305 — only a name that the text refers to can match: the others are not listed
+    // was: name !== '' && list.indexOf(name) < 0
+    var list = [], i = 0, name = null, source = String(text);
+    if ( source.indexOf('$') < 0 ) {
+        return text;
+    }
     for (; i < names.length; i++) {
         name = String(names[i]);
-        if ( name !== '' && list.indexOf(name) < 0 ) {
+        if ( name !== '' && source.indexOf('$' + name) > -1 && list.indexOf(name) < 0 ) {
             list.push(name);
         }
     }
@@ -4995,7 +5188,8 @@ function FormValidatorUtil(data, $fields, xhrOptions, fieldsSet, culture) {
                                 isValid = false;
                             } else {
                                 var _scsParseOperand = function(s) {
-                                    var _t = s.replace(/^\s+|\s+$/g, '');
+                                    // #B1305 — was: s.replace(/^\s+|\s+$/g, '')
+                                    var _t = s.trim();
                                     if (_t === 'null')      return null;
                                     if (_t === 'undefined') return undefined;
                                     if (_t === 'true')      return true;
@@ -5134,8 +5328,9 @@ function FormValidatorUtil(data, $fields, xhrOptions, fieldsSet, culture) {
             // see the #B87 note on the `query` rule) reached .toLowerCase() and
             // threw, and the rule driver RE-THROWS, so the whole validation pass
             // died. Non-strings now pass through untouched and the regex below
-            // adjudicates them (measured: every non-string tests false, so this
-            // records an invalid — it does not open a #B199-style silent bypass).
+            // adjudicates them: it refuses every non-string (since #B1294 by a type test: the
+            // expression alone read a list of one element as its text), so this records an
+            // invalid — it does not open a #B199-style silent bypass.
             this.value      = local['data'][this.name] = (this.value && typeof(this.value) == 'string') ? this.value.toLowerCase() : this.value;
             // Apply on current field upper -> lower
             if (
@@ -5149,7 +5344,8 @@ function FormValidatorUtil(data, $fields, xhrOptions, fieldsSet, culture) {
 
 
             var rgx         = /^(([^<>()[\]\\.,;:\s@\"]+(\.[^<>()[\]\\.,;:\s@\"]+)*)|(\".+\"))@((\[[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\])|(([a-zA-Z\-0-9]+\.)+[a-zA-Z]{2,}))$/;
-            var isValid     = rgx.test(this['value']) ? true : false;
+            // #B1294 — was: rgx.test(this['value']) ? true : false; a list of one element was read as its text
+            var isValid     = ( typeof(this['value']) == 'string' && rgx.test(this['value']) ) ? true : false;
             var errors      = self[this['name']]['errors'] || {};
 
             // #B78 - an empty value is adjudicated by isRequired alone: bypass on empty so a
@@ -5195,8 +5391,11 @@ function FormValidatorUtil(data, $fields, xhrOptions, fieldsSet, culture) {
                 this.target.value = this.value;
             }
 
-            var rgx         = /^[A-Za-z0-9-_=]+\.[A-Za-z0-9-_=]+\.?[A-Za-z0-9-_.+/=]*$/;
-            var isValid     = rgx.test(this['value']) ? true : false;
+            // #B1305 — the same texts accepted, each character read once
+            // was: /^[A-Za-z0-9-_=]+\.[A-Za-z0-9-_=]+\.?[A-Za-z0-9-_.+/=]*$/
+            var rgx         = /^[A-Za-z0-9-_=]+\.[A-Za-z0-9-_=][A-Za-z0-9-_.+/=]*$/;
+            // #B1294 — was: rgx.test(this['value']) ? true : false; a list of one element was read as its text
+            var isValid     = ( typeof(this['value']) == 'string' && rgx.test(this['value']) ) ? true : false;
             var errors      = self[this['name']]['errors'] || {};
 
             // #B78 - an empty value is adjudicated by isRequired alone: bypass on empty so a
@@ -5331,11 +5530,11 @@ function FormValidatorUtil(data, $fields, xhrOptions, fieldsSet, culture) {
          */
         self[el]['isBic'] = function() {
 
-            // #B200 - non-strings are adjudicated by the regex (every
-            // non-string coerces to a string that fails the shape), so they
-            // record an invalid - they never throw into the rule driver.
+            // #B200 - a non-string records an invalid and never throws into the rule
+            // driver (since #B1294 by the type test below).
             var rgx         = /^[A-Za-z]{4}[A-Za-z]{2}[A-Za-z0-9]{2}([A-Za-z0-9]{3})?$/;
-            var isValid     = rgx.test(this['value']) ? true : false;
+            // #B1294 — was: rgx.test(this['value']) ? true : false; a list of one element was read as its text
+            var isValid     = ( typeof(this['value']) == 'string' && rgx.test(this['value']) ) ? true : false;
             var errors      = self[this['name']]['errors'] || {};
 
             // #B78 - an empty value is adjudicated by isRequired alone: bypass on empty so a
@@ -5932,6 +6131,8 @@ function FormValidatorUtil(data, $fields, xhrOptions, fieldsSet, culture) {
          *      "isString": [7, 7] // Means strictly equal to 7 chars length
          *  }
          * }
+         * An object or a list is refused with the `isString` label (#B1294). A number or a boolean is
+         * not refused, and no length bound applies to it.
          * @param {number|undefined} [ minLength ]
          * @param {number} [ maxLength ]
          * */
@@ -5972,7 +6173,20 @@ function FormValidatorUtil(data, $fields, xhrOptions, fieldsSet, culture) {
                     // #B78 - required+empty is adjudicated by isRequired alone; keep the field
                     // invalid (isValid stays false) but do NOT pile on a second 'must be a string' message.
                 } else if (!isValid && !errors['isRequired']) {
-                    isValid = true;
+                    // #B1294 — an object or a list is never a string: refuse it. This arm answered
+                    // « valid » for EVERY value that is not a string, so an object or a list passed
+                    // `isString` and its length bounds, in a rule set and on a `dto.string()` field
+                    // alike. Still passing here, as before: the empty string, null and an absent
+                    // value (left to isRequired); a boolean or a number (the query parser and the
+                    // checkbox collector make booleans of a visitor's text, a number comes from a
+                    // JSON body or from an earlier rule of the same field); and the Date that
+                    // `isDate` leaves on the field.
+                    // was: isValid = true;
+                    if ( val !== null && typeof(val) == 'object' && !(val instanceof Date) ) {
+                        errors['isString'] = replace(this['error'] || local.errorLabels['isString'], this, 'isString');
+                    } else {
+                        isValid = true;
+                    }
                 }
 
                 if ( !isMinLength || !isMaxLength) {
@@ -6287,7 +6501,9 @@ function FormValidatorUtil(data, $fields, xhrOptions, fieldsSet, culture) {
                     // was: this.value = this.value.replace(/^\s+|\s+$/, '');
                     // #B245 - without the global flag, replace() rewrote only the FIRST
                     // match: "  x  " came back "x  " (leading stripped, trailing kept).
-                    this.value = this.value.replace(/^\s+|\s+$/g, '');
+                    // #B1305 — the same characters, the text read once
+                    // was: this.value = this.value.replace(/^\s+|\s+$/g, '');
+                    this.value = this.value.trim();
                     local.data[this.name] = local.data[this.name] = this.value;
                 }
                 return self[this.name]
@@ -13871,6 +14087,9 @@ function DataHelper(){
             // of the RESULT object; drop the pair. Bracket paths are guarded per segment
             // inside parseLocalObj (#B446).
             if ( o === '__proto__' || o === 'constructor' || o === 'prototype' ) continue;
+            // #B1300 — more than 64 `[`: dropped, and before the test below, which reads the rest of
+            // the name again from each `[` that no `]` closes
+            if ( o.split('[', 66).length > 65 ) continue;
 
             el[0]   = o;
             el[1]   = tmp[o];
@@ -13986,6 +14205,8 @@ function DataHelper(){
                 // prototype of the result (a JSON-valued `__proto__`) or shadow it: drop the
                 // pair. Bracket paths are guarded per segment inside parseLocalObj (#B446).
                 if ( key === '__proto__' || key === 'constructor' || key === 'prototype' ) continue;
+                // #B1300 — more than 64 `[`: dropped, before the test below (see parseObject)
+                if ( key.split('[', 66).length > 65 ) continue;
 
                 // a JSON value (`filter={"a":1}`, `list=[1,2]`, or their encoded forms) is
                 // parsed when it parses and kept VERBATIM otherwise (`note={name}` is text)
@@ -14048,6 +14269,9 @@ function DataHelper(){
      * A segment is an index while it is a whole number written without a leading zero and the
      * document has opened at most 1,000 empty list slots; past that it is a name, and its level is
      * an object: `a[9999999]=1` gives `{ a: { 9999999: '1' } }` (#B1276).
+     * A segment names a key of the document's own: `toString[x]=1` gives `{ toString: { x: '1' } }`.
+     * A level that is not an object or a list (a number, a boolean) takes no nested field (#B1288).
+     * A path of more than 65 segments (64 brackets) is dropped, like a reserved one (#B1300).
      * Callers start from an object accumulator; the leaf value is assigned as given.
      *
      * @inner
@@ -14077,6 +14301,12 @@ function DataHelper(){
      */
     var parseLocalObj = function(obj, key, k, value, budget) {
 
+        // #B1300 — a name nests 64 levels at most (65 segments); a deeper one is dropped whole,
+        // like a reserved one. Inline, and the same text in both copies.
+        if ( key.length > 65 ) {
+            return obj;
+        }
+
         // #B446 — a bracket-notation field name is client-supplied and every segment is
         // used as an assignment target below (`obj[ key[k] ] = ...`). `__proto__` is an
         // accessor on Object.prototype, so assigning through it mutates the prototype for
@@ -14094,6 +14324,18 @@ function DataHelper(){
             if ( key[_s] === '__proto__' || key[_s] === 'constructor' || key[_s] === 'prototype' ) {
                 return obj;
             }
+        }
+
+        // #B1288 — a level is an object or a list, and a segment names one of ITS OWN keys.
+        // `obj[ key[k] ]` reads through the prototype chain: on `{}` the segment `toString`,
+        // `hasOwnProperty` or gina's `count` read as a function, the walk went into it and the
+        // last segment was assigned there, on a function that the whole process shares; under a
+        // number or a boolean (a JSON value) the walk reached the methods of its prototype the
+        // same way. A function, a number or a boolean is never a level: the nested field is
+        // ignored (a text in the way is replaced, as before). A member that the level only inherits is absent: the segment gets a slot of
+        // its own (`toString[x]=1` gives `{ toString: { x: '1' } }`). Inline, as the guard above.
+        if ( obj === null || typeof(obj) != 'object' ) {
+            return obj;
         }
 
         // #B1276 — a far index must not build a list of that length: `a[9999999]=1` gave a list of
@@ -14117,7 +14359,8 @@ function DataHelper(){
             }
         }
         if ( /^\d+$/.test(key[k+1]) ) {
-            var level = obj[ slot ];
+            // #B1288 — was: var level = obj[ slot ];
+            var level = ( Object.prototype.hasOwnProperty.call(obj, slot) ) ? obj[ slot ] : undefined;
             if ( !/^(0|[1-9]\d{0,14})$/.test(key[k+1]) || +key[k+1] - ( Array.isArray(level) ? level.length : 0 ) > budget.n ) {
                 if ( Array.isArray(level) ) {
                     obj[ slot ] = Object.assign({}, level);
@@ -14141,7 +14384,8 @@ function DataHelper(){
                 // like a string one: replace it with a fresh container (last-write-wins) and descend
                 // safely. A non-null primitive (number/boolean) still boxes and no-ops as before, so
                 // only the crashing null case changes. The validator client twin carries the same guard.
-                if ( obj[ key[k] ] === null || typeof(obj[ key[k] ]) == 'undefined' || typeof(obj[ key[k] ]) == 'string' ) {
+                // #B1288 — was: if ( obj[ key[k] ] === null || typeof(obj[ key[k] ]) == 'undefined' || typeof(obj[ key[k] ]) == 'string' ) {
+                if ( !Object.prototype.hasOwnProperty.call(obj, key[k]) || obj[ key[k] ] === null || typeof(obj[ key[k] ]) == 'undefined' || typeof(obj[ key[k] ]) == 'string' ) {
                     if ( Array.isArray(obj) ) {
                         // index
                         // _key = obj.length;
@@ -14150,6 +14394,13 @@ function DataHelper(){
                     } else {
                         obj[ key[k] ] = ( /^\d+$/.test(key[k+1]) ) ? [] : {};
                     }
+                }
+
+                // #B1288 — from here the slot is the level's own, or the walk stops: a level that could
+                // not take the key (a frozen one, or a getter it inherits, as a Buffer's `buffer`) still
+                // shows what it inherits, and that is neither walked nor assigned
+                if ( !Object.prototype.hasOwnProperty.call(obj, _key) ) {
+                    return obj;
                 }
 
                 // Assinging value
@@ -14560,7 +14811,11 @@ function ValidatorPlugin(rules, data, formId, culture) {
      * bracket-named peers keep resolving exactly as before, and an all-flat
      * payload synthesizes nothing (identity). An alias is only added when
      * its key is still free, so a caller that already posts the dotted form
-     * keeps its own entry untouched.
+     * keeps its own entry untouched. A key named `__proto__`, or a bracket key
+     * with a segment of that name, gets no alias (#B1285): it is not a field.
+     * A field more than 64 levels below its root gets none either (#B1307), the
+     * limit that a field name has (#B1300), nor one under a dotted name of more than
+     * 1,024 characters, because each alias holds that name: no rule reaches it.
      *
      * @inner
      * @private
@@ -14571,9 +14826,14 @@ function ValidatorPlugin(rules, data, formId, culture) {
      *   { kind: 'nested', rootKey, path }
      */
     var backendAliasAugment = function (fields, data) {
-        var aliases = { count: 0, map: {} };
+        // #B1285 — no prototype: a field name is looked up in this map
+        var aliases = { count: 0, map: Object.create(null) };
         var addNestedLeafAliases = function (rootKey, base, obj, pathSoFar) {
+            // #B1307 — 65 segments at most, the limit of a field name (#B1300), and a name that a rule can hold
+            if ( pathSoFar.length > 64 || base.length > 1024 ) { return }
             for (var subKey in obj) {
+                // #B1285 — `__proto__` is never a field name
+                if ( subKey === '__proto__' ) { continue }
                 var aliasPath = pathSoFar.concat(subKey);
                 var subAlias = base + '.' + subKey;
                 if ( backendIsPlainObject(obj[subKey]) ) {
@@ -14587,6 +14847,8 @@ function ValidatorPlugin(rules, data, formId, culture) {
         };
         var key = null, alias = null;
         for (key in data) {
+            // #B1285 — `__proto__` is never a field name, nor a segment of one
+            if ( key.replace(/\]/g, '').split(/\[/g).indexOf('__proto__') > -1 ) { continue }
             if ( /\[/.test(key) ) {
                 alias = key.replace(/\[/g, '.').replace(/\]/g, '');
                 if ( typeof(fields[alias]) == 'undefined' ) {
@@ -14632,7 +14894,8 @@ function ValidatorPlugin(rules, data, formId, culture) {
      * original leaf too, an alias a transform rewrote wins over the raw
      * value. Parents emptied BY AN EXCLUSION are pruned along that alias's
      * path only — an empty object the caller posted is not this function's
-     * to remove.
+     * to remove. A path is followed through OWN properties only (#B1285), and
+     * a list is written only at a slot it already holds (#B1291).
      *
      * @inner
      * @private
@@ -14669,9 +14932,13 @@ function ValidatorPlugin(rules, data, formId, culture) {
                 ? meta.original.replace(/\]/g, '').split(/\[/g)
                 : meta.path;
             var sLen = segments.length - 1;
+            // #B1285 — the path is followed through OWN properties only: an inherited member is
+            // not a level of the data
+            // was: parent = parent[ segments[s] ];
+            // (the pruning walk below follows the same path, so it needs no test of its own)
             var parent = data, s = 0;
             for (; s < sLen && parent; ++s) {
-                parent = parent[ segments[s] ];
+                parent = Object.prototype.hasOwnProperty.call(parent, segments[s]) ? parent[ segments[s] ] : null;
             }
             if ( !parent || typeof(parent) != 'object' ) {
                 continue;
@@ -14694,7 +14961,10 @@ function ValidatorPlugin(rules, data, formId, culture) {
                         break;
                     }
                 }
-            } else {
+            // #B1291 — a list is written at a slot it already holds: never its `length`, never a slot
+            // past its end (one such write made a list of 4,294,967,295 slots)
+            // was: } else {
+            } else if ( !Array.isArray(parent) || ( /^(0|[1-9]\d*)$/.test(segments[sLen]) && +segments[sLen] < parent.length ) ) {
                 parent[ segments[sLen] ] = aliasValue;
             }
         }
@@ -14709,7 +14979,8 @@ function ValidatorPlugin(rules, data, formId, culture) {
      * and nested-authored rule keys join through synthesized dotted aliases
      * (see backendAliasAugment above); verdict keys and the data egress are
      * restored to the original addressing before returning. The no-rules
-     * branch is untouched and keeps returning the payload verbatim.
+     * branch is untouched and keeps returning the payload verbatim. An own
+     * `__proto__` key of the payload is never a field (#B1285).
      *
      * @inner
      * @private
@@ -14726,6 +14997,8 @@ function ValidatorPlugin(rules, data, formId, culture) {
         var fields = {};
 
         for (var field in data) {
+            // #B1285 — `__proto__` is never a field: this write would set the prototype of the map
+            if ( field === '__proto__' ) { continue }
             fields[field] = data[field]
         }
 
@@ -17271,6 +17544,9 @@ function ValidatorPlugin(rules, data, formId, culture) {
      * A segment is an index while it is a whole number written without a leading zero and the
      * document has opened at most 1,000 empty list slots; past that it is a name, and its level is
      * an object: `a[9999999]=1` gives `{ a: { 9999999: '1' } }` (#B1276).
+     * A segment names a key of the document's own: `toString[x]=1` gives `{ toString: { x: '1' } }`.
+     * A level that is not an object or a list (a number, a boolean) takes no nested field (#B1288).
+     * A path of more than 65 segments (64 brackets) is dropped, like a reserved one (#B1300).
      *
      * @inner
      * @param {(object|Array)} obj - accumulator, mutated in place and returned
@@ -17293,6 +17569,12 @@ function ValidatorPlugin(rules, data, formId, culture) {
      */
     var nestBracketNotationKey = function(obj, key, k, value, budget) {
 
+        // #B1300 — a name nests 64 levels at most (65 segments); a deeper one is dropped whole,
+        // like a reserved one. Inline, and the same text in both copies.
+        if ( key.length > 65 ) {
+            return obj;
+        }
+
         // #B446 — client-side twin of the server guard in helpers/data. Field names come
         // from the form / FormData, so a segment named `__proto__`, `constructor` or
         // `prototype` would assign through to Object.prototype for the whole page. Drop
@@ -17302,6 +17584,18 @@ function ValidatorPlugin(rules, data, formId, culture) {
             if ( key[_s] === '__proto__' || key[_s] === 'constructor' || key[_s] === 'prototype' ) {
                 return obj;
             }
+        }
+
+        // #B1288 — a level is an object or a list, and a segment names one of ITS OWN keys.
+        // `obj[ key[k] ]` reads through the prototype chain: on `{}` the segment `toString`,
+        // `hasOwnProperty` or gina's `count` read as a function, the walk went into it and the
+        // last segment was assigned there, on a function that the whole process shares; under a
+        // number or a boolean (a JSON value) the walk reached the methods of its prototype the
+        // same way. A function, a number or a boolean is never a level: the nested field is
+        // ignored (a text in the way is replaced, as before). A member that the level only inherits is absent: the segment gets a slot of
+        // its own (`toString[x]=1` gives `{ toString: { x: '1' } }`). Inline, as the guard above.
+        if ( obj === null || typeof(obj) != 'object' ) {
+            return obj;
         }
 
         // #B1276 — a far index must not build a list of that length: `a[9999999]=1` gave a list of
@@ -17325,7 +17619,8 @@ function ValidatorPlugin(rules, data, formId, culture) {
             }
         }
         if ( /^\d+$/.test(key[k+1]) ) {
-            var level = obj[ slot ];
+            // #B1288 — was: var level = obj[ slot ];
+            var level = ( Object.prototype.hasOwnProperty.call(obj, slot) ) ? obj[ slot ] : undefined;
             if ( !/^(0|[1-9]\d{0,14})$/.test(key[k+1]) || +key[k+1] - ( Array.isArray(level) ? level.length : 0 ) > budget.n ) {
                 if ( Array.isArray(level) ) {
                     obj[ slot ] = Object.assign({}, level);
@@ -17345,7 +17640,8 @@ function ValidatorPlugin(rules, data, formId, culture) {
                 // earlier segment set to `null` cannot hold children, so descending into it threw.
                 // Treat null like a string slot — replace with a fresh container and descend. Pinned
                 // identical to the server by test/core/validator-send-formdata-nesting.test.js.
-                if ( obj[ key[k] ] === null || typeof(obj[ key[k] ]) == 'undefined' || typeof(obj[ key[k] ]) == 'string' ) {
+                // #B1288 — was: if ( obj[ key[k] ] === null || typeof(obj[ key[k] ]) == 'undefined' || typeof(obj[ key[k] ]) == 'string' ) {
+                if ( !Object.prototype.hasOwnProperty.call(obj, key[k]) || obj[ key[k] ] === null || typeof(obj[ key[k] ]) == 'undefined' || typeof(obj[ key[k] ]) == 'string' ) {
                     if ( Array.isArray(obj) ) {
                         // index
                         _key = ~~key[k];
@@ -17353,6 +17649,13 @@ function ValidatorPlugin(rules, data, formId, culture) {
                     } else {
                         obj[ key[k] ] = ( /^\d+$/.test(key[k+1]) ) ? [] : {};
                     }
+                }
+
+                // #B1288 — from here the slot is the level's own, or the walk stops: a level that could
+                // not take the key (a frozen one, or a getter it inherits, as a Buffer's `buffer`) still
+                // shows what it inherits, and that is neither walked nor assigned
+                if ( !Object.prototype.hasOwnProperty.call(obj, _key) ) {
+                    return obj;
                 }
 
                 // Assigning value
@@ -19032,6 +19335,9 @@ function ValidatorPlugin(rules, data, formId, culture) {
                                     };
 
                                     ++b;
+                                } else if ( key.split('[', 66).length > 65 ) {
+                                    // #B1300 — more than 64 `[`: dropped, as the server does (see nestBracketNotationKey)
+                                    continue;
                                 } else if ( /^(.*)\[(.*)\]/.test(key) ) {
                                     // #B92 — nest bracket-notation names per entry, mirroring the
                                     // declarative formatDataFromString/parseObject expansion so
@@ -35005,7 +35311,9 @@ if (typeof Object.assign !== 'function') {
 if ( typeof(JSON.clone) == 'undefined' ) {
     /**
      * JSON.clone
-     * Clone JSON object
+     * Deep copy of a plain object or of an array; a value of another class is not copied, at any depth: the
+     * copy holds the same object. The class is the function that the prototype names, so a field named
+     * `constructor` is data like any other. An own key named `__proto__` is left out of the copy.
      *
      * This is the browser copy. Changes made here must be reflected in the server
      * implementation:
@@ -35018,18 +35326,23 @@ if ( typeof(JSON.clone) == 'undefined' ) {
      **/
     var clone = function(source, target) {
         if (source == null || typeof source != 'object') return source;
-        if (source.constructor != Object && source.constructor != Array) return source;
-        if (source.constructor == Date || source.constructor == RegExp || source.constructor == Function ||
-            source.constructor == String || source.constructor == Number || source.constructor == Boolean)
-            return new source.constructor(source);
+        // #B1278 — the class is read from the prototype, not from a field named `constructor` (see the
+        // server copy, which holds the same lines and their reasons).
+        // was: if (source.constructor != Object && source.constructor != Array) return source;
+        var proto = Object.getPrototypeOf(source), ctor = (proto) ? proto.constructor : undefined;
+        if ( source === Object.prototype || ( typeof(ctor) != 'function' && typeof(ctor) != 'undefined' ) ) { ctor = Object }
+        if (ctor !== Object && ctor !== Array) return source;
 
-        target = target || new source.constructor();
+        // was: target = target || new source.constructor();
+        target = target || ( Array.isArray(source) ? [] : {} );
         var i       = 0
             , len   = Object.getOwnPropertyNames(source).length || 0
             , keys  = Object.keys(source)
         ;
 
         while (i<len) {
+            // #B1278 — an own `__proto__` key is left out (see the server copy)
+            if (keys[i] === '__proto__') { i++; continue; }
             // #B849 — fill when the target has no OWN value for the key: read through the prototype
             // chain, a fresh target "had" `toString`, `valueOf`, `hasOwnProperty` or `count`, and the
             // inherited function was written back over the source's value (see the server copy).
@@ -35357,7 +35670,8 @@ function Collection(content, options) {
     var parseOperand = function(s) {
         var m = s.match(/^\s*new\s+Date\("([^"]*)"\)\s*$/);
         if (m) return new Date(m[1]);
-        var t = s.replace(/^\s+|\s+$/g, '');
+        // #B1305 — the same characters, the text read once; was: s.replace(/^\s+|\s+$/g, '')
+        var t = s.trim();
         if (/^"(?:\\.|[^"\\])*"$/.test(t)) return JSON.parse(t);
         var n = Number(t);
         if (!isNaN(n) && t !== '') return n;
@@ -35374,7 +35688,7 @@ function Collection(content, options) {
         var m = fs.match(STRING_OP_RE);
         if (!m) { return JSON.stringify(String(left)) + fs; }
         var op = m[1];
-        var right = fs.slice(op.length).replace(/^\s+|\s+$/g, '');
+        var right = fs.slice(op.length).trim(); // #B1305, as above
         if (/^"(?:\\.|[^"\\])*"$/.test(right)) { right = JSON.parse(right); }
         return JSON.stringify(String(left)) + op + JSON.stringify(right);
     };
@@ -37617,19 +37931,32 @@ function _ginaFallbackOnLoaded(gina) {
     }
     gina['config'] = options;
 
+    // #B1297 — what `gina.session.timeout` counts from: the milliseconds the session had left when
+    // the server rendered the page (the server's clock at both ends), and the moment this script
+    // ran, on the visitor's clock and on the page's monotonic clock. The visitor's clock is only
+    // compared with itself, so a clock that is wrong changes nothing (one set forward while
+    // the page is open shortens the count). NaN on a page without a
+    // session block (the placeholder is then filled with nothing).
+    // The same lines in utils/loader.js and in core.js: keep the two copies identical.
+    var sessionLeftAtLoad   = parseInt('{{ page.data.session.remaining }}', 10);
+    var sessionLoadedAt     = new Date().getTime();
+    var sessionLoadedTick   = ( window['performance'] && typeof(window['performance']['now']) == 'function' )
+                                ? window['performance']['now']()
+                                : null;
+
     if ( typeof(getTimeout) == 'undefined' ) {
         /**
          * getTimeout
-         * Get session timeout
+         * The milliseconds left before the session ends: what it had left when the server rendered
+         * the page, less the time elapsed since this script ran. Sets `expiresAt` (the visitor's clock).
          *
          * @param {object} _this - `gina.session`
          *
-         * @returns {date} extpiresAt
+         * @returns {?number} 0 once ended, at most 2147483647 (the longest delay a timer takes);
+         *   `null` when the page carries no session block
         */
         var getTimeout = function(_this) {
-            if (!_this['lastModified']) {
-                return null;
-            }
+            // was: if (!_this['lastModified']) { return null; }
             if ( _this['lastModified'] && typeof(_this['lastModified']) == 'string' ) {
                 _this['lastModified'] = new Date(_this['lastModified']);
             }
@@ -37639,9 +37966,28 @@ function _ginaFallbackOnLoaded(gina) {
             if ( _this['originalTimeout'] && typeof(_this['originalTimeout']) == 'string' ) {
                 _this['originalTimeout'] = parseInt(_this['originalTimeout']);
             }
-            _this['expiresAt'] = new Date(new Date(_this['lastModified']).getTime() + _this['originalTimeout'])
-
-            return _this['expiresAt'] - new Date();
+            // was: _this['expiresAt'] = new Date(new Date(_this['lastModified']).getTime() + _this['originalTimeout'])
+            // was: return _this['expiresAt'] - new Date();
+            if ( isNaN(sessionLeftAtLoad) ) {
+                return null;
+            }
+            var now     = new Date().getTime();
+            var elapsed = now - sessionLoadedAt;
+            if ( sessionLoadedTick !== null ) {
+                var ticked = window['performance']['now']() - sessionLoadedTick;
+                if ( ticked > elapsed ) {
+                    elapsed = ticked;
+                }
+            }
+            if ( elapsed < 0 ) {
+                elapsed = 0;
+            }
+            var left = Math.ceil(sessionLeftAtLoad - elapsed);
+            _this['expiresAt'] = new Date(now + left);
+            if ( left <= 0 ) {
+                return 0;
+            }
+            return ( left > 2147483647 ) ? 2147483647 : left;
         }
     }
 

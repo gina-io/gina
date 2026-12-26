@@ -963,11 +963,13 @@ function _parseRangeHeader(header, size) {
     if ( typeof(header) != 'string' ) {
         return null;
     }
-    var m = header.match(/^\s*bytes\s*=\s*(\d*)\s*-\s*(\d*)\s*$/);
+    // #B1304 — the same headers accepted, each character read once
+    // was: /^\s*bytes\s*=\s*(\d*)\s*-\s*(\d*)\s*$/
+    var m = header.match(/^\s*bytes\s*=\s*(?:(\d+)\s*)?-\s*(?:(\d+)\s*)?$/);
     if ( !m ) {
         return null;
     }
-    var startStr = m[1], endStr = m[2];
+    var startStr = m[1] || '', endStr = m[2] || '';
     if ( startStr === '' && endStr === '' ) {
         return null; // "bytes=-" is garbage
     }
@@ -3872,7 +3874,8 @@ function SuperController(options) {
         var staticProps = {
             firstLevel          : '/' + url.split(/\//g)[1] + '/',
             // to be considered as a stativ content, url must content at least 2 caracters after last `.`: .js, .html are ok
-            isStaticFilename    : /(\.([A-Za-z0-9]+){2}|\/)$/.test(url)
+            // #B1304 — the same endings, each character read once (see core/server.js)
+            isStaticFilename    : /(\.[A-Za-z0-9]{2,}|\/)$/.test(url)
         };
 
         // handle resources from public with webroot in url

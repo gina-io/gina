@@ -4491,18 +4491,24 @@ function Server(options) {
 
         // handles multiple origins
         re = new RegExp('\{\s*(.*)\s*\}', 'g');
+        // #B1304 — the pattern is for a configured value; the request's own origin is kept as
+        // received, and is not searched
+        // was: `.replace(re, originHostReplacement)` on either
+        var resolveTokens = function(value) {
+            return ( isConfigured ) ? value.replace(re, originHostReplacement) : value
+        };
         if (sameOrigin) {
             origin = sameOrigin
         } else {
             if ( /\,/.test(allowedOrigin) ) {
-                origins = allowedOrigin.replace(/\s+/g, '').replace(re, originHostReplacement).split(/\,/g);
+                origins = resolveTokens(allowedOrigin.replace(/\s+/g, '')).split(/\,/g);
 
                 found = ( origins.indexOf(authority) > -1 ) ? origins[origins.indexOf(authority)] : false;
                 if ( found != false ) {
                     origin = found
                 }
             } else {
-                origin = allowedOrigin.replace(/\s+/g, '').replace(re, originHostReplacement);
+                origin = resolveTokens(allowedOrigin.replace(/\s+/g, ''));
             }
         }
 
@@ -6784,7 +6790,9 @@ function Server(options) {
                 staticProps.firstLevel          = '/' + request.url.split(/\//g)[1] + '/';
 
                 // to be considered as a stativ content, url must content at least 2 caracters after last `.`: .js, .html are ok
-                var ext = request.url.match(/(\.([A-Za-z0-9]+){2}|\/)$/);
+                // #B1304 — the same endings, each character read once
+                // was: /(\.([A-Za-z0-9]+){2}|\/)$/
+                var ext = request.url.match(/(\.[A-Za-z0-9]{2,}|\/)$/);
                 var isImage = false;
                 if ( typeof(ext) != 'undefined' &&  ext != null) {
                     ext = ext[0];
@@ -6822,10 +6830,14 @@ function Server(options) {
                 matchedFirstInUrl = null;
             }
 
+            // #B1302 — the first level is a piece of the URL: it is compared as text, never compiled.
+            // A folder name holding a character that an expression reads as syntax (`/c++/app.js`,
+            // `/(x)/y.js`) is a folder name like any other.
+            // was: a pattern built from `'^'+ staticProps.firstLevel`, tested on `request.url`
             if (
                 staticProps.isStaticFilename && staticsArr.indexOf(request.url) > -1
                 || staticProps.isStaticFilename && staticsArr.indexOf( request.url.replace(request.url.substring(request.url.lastIndexOf('/')+1), '') ) > -1
-                || staticProps.isStaticFilename && new RegExp('^'+ staticProps.firstLevel).test(request.url)
+                || staticProps.isStaticFilename && request.url.startsWith(staticProps.firstLevel)
                 || /\/$/.test(request.url) && !isWebrootHandledByRouting && !/\/engine\.io\//.test(request.url)
             ) {
                 // by default - used in `composeHeadersMiddleware`: see Default Global Middlewares (gna.js)
@@ -7211,6 +7223,8 @@ function Server(options) {
                         if ( multipartFields == null ) {
                             multipartFields = {};
                         }
+                        // #B1300 — more than 64 `[`: dropped, before the test below (see parseLocalObj)
+                        if ( name.split('[', 66).length > 65 ) { return; }
                         if ( /^(.*)\[(.*)\]/.test(name) ) {
                             multipartFields = nestBracketNotationKey(multipartFields, name.replace(/\]/g, '').split(/\[/g), 0, value, multipartBudget);
                         } else {

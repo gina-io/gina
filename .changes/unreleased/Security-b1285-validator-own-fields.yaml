@@ -1,0 +1,3 @@
+kind: Security
+body: 'The server form validator follows the path of a field through the own fields of the data. Given a rules object, it matches a field sent as `a[b]`, or inside an object, to its rule, then writes the outcome back along that path. A key named `__proto__`, or a bracket name with a segment of that name, is not a field: it is absent from the result. The request data of a route that declares a DTO (`param.dto`) goes through the same code. Nothing changes in this matching for a field named `constructor` or `prototype`. Restart the bundle, and re-bake the bundles that serve the browser validator (#B1285).'
+time: 2026-12-26T23:40:27+01:00

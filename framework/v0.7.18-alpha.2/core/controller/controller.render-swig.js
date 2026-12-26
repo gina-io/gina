@@ -775,7 +775,15 @@ module.exports = async function render(userData, displayInspector, errOptions, d
                     if (
                         typeof(_persistedLayoutText) == 'string'
                         && /window\.onGinaLoaded/.test(_persistedLayoutText)
-                        && _persistedLayoutText.indexOf('{{ page.environment.hostname }}') < 0
+                        && (
+                            _persistedLayoutText.indexOf('{{ page.environment.hostname }}') < 0
+                            // #B1297 — or it holds the loader of an earlier release, which reads the
+                            // session's `lastModified` and has no `remaining`: primed again, once
+                            || (
+                                _persistedLayoutText.indexOf('{{ page.data.session.lastModified }}') > -1
+                                && _persistedLayoutText.indexOf('{{ page.data.session.remaining }}') < 0
+                            )
+                        )
                     ) {
                         shouldWriteLayoutCache = true;
                     }

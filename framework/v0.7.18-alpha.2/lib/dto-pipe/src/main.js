@@ -131,6 +131,8 @@ var validateRequestPayload = function (controller, req, res) {
     // Normalise: `''` for every REQUIRED field the client omitted (see the header).
     var data = {}, f, i;
     for (f in payload) {
+        // #B1285 — `__proto__` is never a field: this write would set the prototype of `data`
+        if ( f === '__proto__' ) { continue }
         data[f] = payload[f];
     }
     for (i = 0; i < declared.length; ++i) {
@@ -138,6 +140,20 @@ var validateRequestPayload = function (controller, req, res) {
         if ( rules[f].isRequired === true && typeof(data[f]) == 'undefined' ) {
             data[f] = '';
         }
+    }
+
+    // #B1293, #B1296 — a declared field is a flat name. A bracket name under it (`nick[x]` for `nick`) is
+    // nested there AFTER the rules ran, so the action would receive a value that no rule has seen.
+    var named = null;
+    for (f in data) {
+        if ( /\[/.test(f) && Object.prototype.hasOwnProperty.call(rules, f.replace(/\]/g, '').split(/\[/g)[0]) ) {
+            named = named || {};
+            named[f] = { isOneName: 'This field can be sent under one name only' };
+        }
+    }
+    if ( named ) {
+        controller.throwError({ status: 422, error: 'Validation failed', fields: named });
+        return false;
     }
 
     var result = null;

@@ -321,8 +321,8 @@ module.exports = function(session, bundle){
      *
      * Also re-stamps `sess.lastModified` (ISO 8601, UTC) whenever `ttl > 0`.
      * The stamp is unconditional by design: the write extends the document's
-     * expiry on every call, and the client-side session countdown derives its
-     * origin from that stamp, so it must track every extension (#B165). A
+     * expiry on every call, so the stamp must track every extension (#B165;
+     * up to 0.7.17 the browser's session countdown started from it, #B1297). A
      * resolved ttl <= 0 is a no-op — never extend with a non-positive
      * expiry (#B207).
      *
@@ -360,8 +360,8 @@ module.exports = function(session, bundle){
         // would have been worse: the write below refreshes expiry on EVERY
         // touch, so `lastModified` must track every extension. Gating it on `ttl`
         // seconds idle would freeze the stamp at the first `set()`, and the
-        // client-side countdown (`expiresAt = lastModified + maxAge`, see
-        // core/asset/plugin/src/vendor/gina/utils/loader.js) would then inflate
+        // browser's countdown (`lastModified + maxAge` up to 0.7.17; since #B1297 it
+        // starts from the time left at the render) would then have inflated
         // from a stale origin. The `touchAfter` option the old comment referenced
         // never existed in this codebase.
         if (ttl > 0) {

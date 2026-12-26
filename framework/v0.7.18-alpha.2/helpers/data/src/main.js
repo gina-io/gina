@@ -232,6 +232,9 @@ function DataHelper(){
             // of the RESULT object; drop the pair. Bracket paths are guarded per segment
             // inside parseLocalObj (#B446).
             if ( o === '__proto__' || o === 'constructor' || o === 'prototype' ) continue;
+            // #B1300 — more than 64 `[`: dropped, and before the test below, which reads the rest of
+            // the name again from each `[` that no `]` closes
+            if ( o.split('[', 66).length > 65 ) continue;
 
             el[0]   = o;
             el[1]   = tmp[o];
@@ -347,6 +350,8 @@ function DataHelper(){
                 // prototype of the result (a JSON-valued `__proto__`) or shadow it: drop the
                 // pair. Bracket paths are guarded per segment inside parseLocalObj (#B446).
                 if ( key === '__proto__' || key === 'constructor' || key === 'prototype' ) continue;
+                // #B1300 — more than 64 `[`: dropped, before the test below (see parseObject)
+                if ( key.split('[', 66).length > 65 ) continue;
 
                 // a JSON value (`filter={"a":1}`, `list=[1,2]`, or their encoded forms) is
                 // parsed when it parses and kept VERBATIM otherwise (`note={name}` is text)
@@ -409,6 +414,9 @@ function DataHelper(){
      * A segment is an index while it is a whole number written without a leading zero and the
      * document has opened at most 1,000 empty list slots; past that it is a name, and its level is
      * an object: `a[9999999]=1` gives `{ a: { 9999999: '1' } }` (#B1276).
+     * A segment names a key of the document's own: `toString[x]=1` gives `{ toString: { x: '1' } }`.
+     * A level that is not an object or a list (a number, a boolean) takes no nested field (#B1288).
+     * A path of more than 65 segments (64 brackets) is dropped, like a reserved one (#B1300).
      * Callers start from an object accumulator; the leaf value is assigned as given.
      *
      * @inner
@@ -438,6 +446,12 @@ function DataHelper(){
      */
     var parseLocalObj = function(obj, key, k, value, budget) {
 
+        // #B1300 — a name nests 64 levels at most (65 segments); a deeper one is dropped whole,
+        // like a reserved one. Inline, and the same text in both copies.
+        if ( key.length > 65 ) {
+            return obj;
+        }
+
         // #B446 — a bracket-notation field name is client-supplied and every segment is
         // used as an assignment target below (`obj[ key[k] ] = ...`). `__proto__` is an
         // accessor on Object.prototype, so assigning through it mutates the prototype for
@@ -455,6 +469,18 @@ function DataHelper(){
             if ( key[_s] === '__proto__' || key[_s] === 'constructor' || key[_s] === 'prototype' ) {
                 return obj;
             }
+        }
+
+        // #B1288 — a level is an object or a list, and a segment names one of ITS OWN keys.
+        // `obj[ key[k] ]` reads through the prototype chain: on `{}` the segment `toString`,
+        // `hasOwnProperty` or gina's `count` read as a function, the walk went into it and the
+        // last segment was assigned there, on a function that the whole process shares; under a
+        // number or a boolean (a JSON value) the walk reached the methods of its prototype the
+        // same way. A function, a number or a boolean is never a level: the nested field is
+        // ignored (a text in the way is replaced, as before). A member that the level only inherits is absent: the segment gets a slot of
+        // its own (`toString[x]=1` gives `{ toString: { x: '1' } }`). Inline, as the guard above.
+        if ( obj === null || typeof(obj) != 'object' ) {
+            return obj;
         }
 
         // #B1276 — a far index must not build a list of that length: `a[9999999]=1` gave a list of
@@ -478,7 +504,8 @@ function DataHelper(){
             }
         }
         if ( /^\d+$/.test(key[k+1]) ) {
-            var level = obj[ slot ];
+            // #B1288 — was: var level = obj[ slot ];
+            var level = ( Object.prototype.hasOwnProperty.call(obj, slot) ) ? obj[ slot ] : undefined;
             if ( !/^(0|[1-9]\d{0,14})$/.test(key[k+1]) || +key[k+1] - ( Array.isArray(level) ? level.length : 0 ) > budget.n ) {
                 if ( Array.isArray(level) ) {
                     obj[ slot ] = Object.assign({}, level);
@@ -502,7 +529,8 @@ function DataHelper(){
                 // like a string one: replace it with a fresh container (last-write-wins) and descend
                 // safely. A non-null primitive (number/boolean) still boxes and no-ops as before, so
                 // only the crashing null case changes. The validator client twin carries the same guard.
-                if ( obj[ key[k] ] === null || typeof(obj[ key[k] ]) == 'undefined' || typeof(obj[ key[k] ]) == 'string' ) {
+                // #B1288 — was: if ( obj[ key[k] ] === null || typeof(obj[ key[k] ]) == 'undefined' || typeof(obj[ key[k] ]) == 'string' ) {
+                if ( !Object.prototype.hasOwnProperty.call(obj, key[k]) || obj[ key[k] ] === null || typeof(obj[ key[k] ]) == 'undefined' || typeof(obj[ key[k] ]) == 'string' ) {
                     if ( Array.isArray(obj) ) {
                         // index
                         // _key = obj.length;
@@ -511,6 +539,13 @@ function DataHelper(){
                     } else {
                         obj[ key[k] ] = ( /^\d+$/.test(key[k+1]) ) ? [] : {};
                     }
+                }
+
+                // #B1288 — from here the slot is the level's own, or the walk stops: a level that could
+                // not take the key (a frozen one, or a getter it inherits, as a Buffer's `buffer`) still
+                // shows what it inherits, and that is neither walked nor assigned
+                if ( !Object.prototype.hasOwnProperty.call(obj, _key) ) {
+                    return obj;
                 }
 
                 // Assinging value

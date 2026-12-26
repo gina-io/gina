@@ -92,8 +92,8 @@ describe('validator-required-whitespace-trim §01 — source pins (block-scoped,
 
     it('01.3 - trim replaces globally', function () {
         var block = stripComments(FV_SRC.substring(trimStart, trimEnd));
-        assert.ok(block.indexOf("replace(/^\\s+|\\s+$/g, '')") > -1,
-            'the global-flagged trim must be active');
+        assert.ok(block.indexOf("this.value = this.value.trim();") > -1,
+            'the trim of both ends must be active');
         assert.ok(block.indexOf("replace(/^\\s+|\\s+$/, '')") < 0,
             'the pre-fix first-match-only trim must not reappear in active code');
     });

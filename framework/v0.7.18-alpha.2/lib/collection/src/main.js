@@ -156,7 +156,8 @@ function Collection(content, options) {
     var parseOperand = function(s) {
         var m = s.match(/^\s*new\s+Date\("([^"]*)"\)\s*$/);
         if (m) return new Date(m[1]);
-        var t = s.replace(/^\s+|\s+$/g, '');
+        // #B1305 — the same characters, the text read once; was: s.replace(/^\s+|\s+$/g, '')
+        var t = s.trim();
         if (/^"(?:\\.|[^"\\])*"$/.test(t)) return JSON.parse(t);
         var n = Number(t);
         if (!isNaN(n) && t !== '') return n;
@@ -173,7 +174,7 @@ function Collection(content, options) {
         var m = fs.match(STRING_OP_RE);
         if (!m) { return JSON.stringify(String(left)) + fs; }
         var op = m[1];
-        var right = fs.slice(op.length).replace(/^\s+|\s+$/g, '');
+        var right = fs.slice(op.length).trim(); // #B1305, as above
         if (/^"(?:\\.|[^"\\])*"$/.test(right)) { right = JSON.parse(right); }
         return JSON.stringify(String(left)) + op + JSON.stringify(right);
     };

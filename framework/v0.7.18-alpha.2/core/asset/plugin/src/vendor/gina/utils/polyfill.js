@@ -35,7 +35,9 @@ if (typeof Object.assign !== 'function') {
 if ( typeof(JSON.clone) == 'undefined' ) {
     /**
      * JSON.clone
-     * Clone JSON object
+     * Deep copy of a plain object or of an array; a value of another class is not copied, at any depth: the
+     * copy holds the same object. The class is the function that the prototype names, so a field named
+     * `constructor` is data like any other. An own key named `__proto__` is left out of the copy.
      *
      * This is the browser copy. Changes made here must be reflected in the server
      * implementation:
@@ -48,18 +50,23 @@ if ( typeof(JSON.clone) == 'undefined' ) {
      **/
     var clone = function(source, target) {
         if (source == null || typeof source != 'object') return source;
-        if (source.constructor != Object && source.constructor != Array) return source;
-        if (source.constructor == Date || source.constructor == RegExp || source.constructor == Function ||
-            source.constructor == String || source.constructor == Number || source.constructor == Boolean)
-            return new source.constructor(source);
+        // #B1278 — the class is read from the prototype, not from a field named `constructor` (see the
+        // server copy, which holds the same lines and their reasons).
+        // was: if (source.constructor != Object && source.constructor != Array) return source;
+        var proto = Object.getPrototypeOf(source), ctor = (proto) ? proto.constructor : undefined;
+        if ( source === Object.prototype || ( typeof(ctor) != 'function' && typeof(ctor) != 'undefined' ) ) { ctor = Object }
+        if (ctor !== Object && ctor !== Array) return source;
 
-        target = target || new source.constructor();
+        // was: target = target || new source.constructor();
+        target = target || ( Array.isArray(source) ? [] : {} );
         var i       = 0
             , len   = Object.getOwnPropertyNames(source).length || 0
             , keys  = Object.keys(source)
         ;
 
         while (i<len) {
+            // #B1278 — an own `__proto__` key is left out (see the server copy)
+            if (keys[i] === '__proto__') { i++; continue; }
             // #B849 — fill when the target has no OWN value for the key: read through the prototype
             // chain, a fresh target "had" `toString`, `valueOf`, `hasOwnProperty` or `count`, and the
             // inherited function was written back over the source's value (see the server copy).

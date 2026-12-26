@@ -320,19 +320,32 @@ function _ginaFallbackOnLoaded(gina) {
     }
     gina['config'] = options;
 
+    // #B1297 — what `gina.session.timeout` counts from: the milliseconds the session had left when
+    // the server rendered the page (the server's clock at both ends), and the moment this script
+    // ran, on the visitor's clock and on the page's monotonic clock. The visitor's clock is only
+    // compared with itself, so a clock that is wrong changes nothing (one set forward while
+    // the page is open shortens the count). NaN on a page without a
+    // session block (the placeholder is then filled with nothing).
+    // The same lines in utils/loader.js and in core.js: keep the two copies identical.
+    var sessionLeftAtLoad   = parseInt('{{ page.data.session.remaining }}', 10);
+    var sessionLoadedAt     = new Date().getTime();
+    var sessionLoadedTick   = ( window['performance'] && typeof(window['performance']['now']) == 'function' )
+                                ? window['performance']['now']()
+                                : null;
+
     if ( typeof(getTimeout) == 'undefined' ) {
         /**
          * getTimeout
-         * Get session timeout
+         * The milliseconds left before the session ends: what it had left when the server rendered
+         * the page, less the time elapsed since this script ran. Sets `expiresAt` (the visitor's clock).
          *
          * @param {object} _this - `gina.session`
          *
-         * @returns {date} extpiresAt
+         * @returns {?number} 0 once ended, at most 2147483647 (the longest delay a timer takes);
+         *   `null` when the page carries no session block
         */
         var getTimeout = function(_this) {
-            if (!_this['lastModified']) {
-                return null;
-            }
+            // was: if (!_this['lastModified']) { return null; }
             if ( _this['lastModified'] && typeof(_this['lastModified']) == 'string' ) {
                 _this['lastModified'] = new Date(_this['lastModified']);
             }
@@ -342,9 +355,28 @@ function _ginaFallbackOnLoaded(gina) {
             if ( _this['originalTimeout'] && typeof(_this['originalTimeout']) == 'string' ) {
                 _this['originalTimeout'] = parseInt(_this['originalTimeout']);
             }
-            _this['expiresAt'] = new Date(new Date(_this['lastModified']).getTime() + _this['originalTimeout'])
-
-            return _this['expiresAt'] - new Date();
+            // was: _this['expiresAt'] = new Date(new Date(_this['lastModified']).getTime() + _this['originalTimeout'])
+            // was: return _this['expiresAt'] - new Date();
+            if ( isNaN(sessionLeftAtLoad) ) {
+                return null;
+            }
+            var now     = new Date().getTime();
+            var elapsed = now - sessionLoadedAt;
+            if ( sessionLoadedTick !== null ) {
+                var ticked = window['performance']['now']() - sessionLoadedTick;
+                if ( ticked > elapsed ) {
+                    elapsed = ticked;
+                }
+            }
+            if ( elapsed < 0 ) {
+                elapsed = 0;
+            }
+            var left = Math.ceil(sessionLeftAtLoad - elapsed);
+            _this['expiresAt'] = new Date(now + left);
+            if ( left <= 0 ) {
+                return 0;
+            }
+            return ( left > 2147483647 ) ? 2147483647 : left;
         }
     }
 

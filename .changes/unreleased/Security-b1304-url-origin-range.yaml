@@ -1,0 +1,3 @@
+kind: Security
+body: 'The expressions that read the ending of a URL, the `Origin` header (with `access-control-allow-origin` set to an empty value) and the `Range` header (`self.serveFromStorage()`) read each character once. They accept the same texts as before. Restart the bundle (#B1304).'
+time: 2026-12-26T23:40:27+01:00

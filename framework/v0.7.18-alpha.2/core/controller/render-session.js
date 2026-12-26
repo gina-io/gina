@@ -4,10 +4,10 @@
  * ## Why this module exists
  *
  * A page rendered for a request that has a session gets the request's session block under
- * `page.data.session`: its `id`, `lastModified`, `createdAt`, `expiresAt` and `timeout`. A template
+ * `page.data.session`: its `id`, `lastModified`, `createdAt`, `expiresAt`, `timeout` and `remaining`. A template
  * reads it there, and gina's client bootstrap (`gina.onload`, injected into the page) builds
- * `gina.session` from its `{{ page.data.session.id }}`, `.timeout`, `.createdAt` and
- * `.lastModified` placeholders. Up to 0.7.5 only the swig delegate and its legacy twin
+ * `gina.session` from its `{{ page.data.session.id }}`, `.timeout`, `.createdAt`, `.lastModified`
+ * and `.remaining` placeholders. Up to 0.7.5 only the swig delegate and its legacy twin
  * (`controller.render-swig.js`, `controller.render-v1.js`) built the block: the async swig
  * delegate and both nunjucks delegates never did, so on those engines a template read no session
  * value and the bootstrap reached the browser with its placeholders as written
@@ -47,18 +47,20 @@
  *
  * `expiresAt` is the cookie's expiry formatted `isoDateTime` (gina's `Date.prototype.format`);
  * `timeout` is the time in milliseconds from the session's `lastModified`, or from now when the
- * session has none, to that expiry. `lastModified` and `createdAt` are the session's own values,
- * `undefined` when its store sets none.
+ * session has none or holds no date there, to that expiry. `remaining` is the time in milliseconds
+ * from now to that expiry, never below 0: `gina.session.timeout` counts down from it in the browser
+ * (#B1297). `lastModified` and `createdAt` are the session's own values, `undefined` when its store
+ * sets none.
  *
  * @memberof module:core/controller/render-session
  * @param {object} req - the request
- * @returns {?{id: string, lastModified: *, createdAt: *, expiresAt: string, timeout: number}} the
+ * @returns {?{id: string, lastModified: *, createdAt: *, expiresAt: string, timeout: number, remaining: number}} the
  *   block, or `null`
  *
  * @example
  * var renderSession = require('./render-session');
  * var block = renderSession.sessionBlock(req);
- * // { id: 'X2TE…', lastModified: undefined, createdAt: undefined, expiresAt: '2026-10-27T01:37:22', timeout: 599904 }
+ * // { id: 'X2TE…', lastModified: undefined, createdAt: undefined, expiresAt: '2026-10-27T01:37:22', timeout: 599904, remaining: 599904 }
  */
 function sessionBlock(req) {
     if ( !req || typeof(req.session) == 'undefined' || req.session === null ) {
@@ -70,16 +72,26 @@ function sessionBlock(req) {
         return null;
     }
     var dateEnd   = req.session.cookie._expires;
-    var dateStart = ( typeof(req.session.lastModified) != 'undefined' )
-                    ? new Date(req.session.lastModified)
-                    : new Date();
+    var now       = new Date();
+    // #B1297 — `lastModified` starts `timeout` only when it is a date. `null` passed the
+    // `!= 'undefined'` test and `new Date(null)` is 1970, so `timeout` was about 1.79e12 ms.
+    // was: var dateStart = ( typeof(req.session.lastModified) != 'undefined' )
+    // was:                 ? new Date(req.session.lastModified)
+    // was:                 : new Date();
+    var stamp     = req.session.lastModified;
+    var dateStart = ( typeof(stamp) != 'undefined' && stamp !== null ) ? new Date(stamp) : now;
+    if ( isNaN(dateStart.getTime()) ) {
+        dateStart = now;
+    }
     return {
         id          : req.session.id,
         lastModified: req.session.lastModified,
         createdAt   : req.session.createdAt,
         expiresAt   : dateEnd.format('isoDateTime'),
         // In milliseconds
-        timeout     : dateEnd - dateStart
+        timeout     : dateEnd - dateStart,
+        // #B1297 — in milliseconds, this server's clock at both ends: what the browser counts down from
+        remaining   : Math.max(0, dateEnd - now)
     };
 }
 
@@ -89,7 +101,7 @@ function sessionBlock(req) {
  *
  * When the request has a `session`, `data.page.data` is created if missing. When it has a block,
  * `data.page.data.session` gets one unless `getData()` already holds one (then that object keeps
- * its `id` and `lastModified`), and `createdAt`, `expiresAt` and `timeout` are set on it.
+ * its `id` and `lastModified`), and `createdAt`, `expiresAt`, `timeout` and `remaining` are set on it.
  *
  * @memberof module:core/controller/render-session
  * @param {object} data - the delegate's render data, as `getData()` returned it
@@ -121,6 +133,7 @@ function addSessionBlock(data, req) {
     data.page.data.session.createdAt    = block.createdAt;
     data.page.data.session.expiresAt    = block.expiresAt;
     data.page.data.session.timeout      = block.timeout;
+    data.page.data.session.remaining    = block.remaining;
     return block;
 }
 

@@ -378,8 +378,8 @@ function Merge() {
      * copy (polyfill.js) copies only enumerable own keys and keeps an own
      * `undefined`, which can only stop its scan sooner, so a true answer holds there
      * too. For the one key name the two copies treat apart, `'undefined'`, for
-     * `'__proto__'` (neither copy can hold it as an own key: the write runs the
-     * accessor, so the loop reads the prototype) and for a `keyComparison` that is
+     * `'__proto__'` (both copies leave that own key out, so the loop reads the
+     * prototype) and for a `keyComparison` that is
      * not a string, the answer is false. Only a string,
      * boolean, null or non-NaN number key can be matched; any other key returns
      * false, and the loop decides, as before.
@@ -396,29 +396,36 @@ function Merge() {
      * collectionAddsNothing([{ id: 'c' }], [{ id: 'a' }], 'id')              // false
      */
     var collectionAddsNothing = function(options, newTarget, keyComparison) {
-        var ids = new Set(), t = 0, tLen = newTarget.length, n = 0, nLen = options.length, el = null, key = null;
+        var ids = new Set(), t = 0, tLen = newTarget.length, n = 0, nLen = options.length, el = null, key = null, proto = null, ctor = null;
         // the server's JSON.clone skips an own key named 'undefined' and the browser's
         // copies it: for that name, or a key that is not a string, the loop decides
         if ( typeof(keyComparison) != 'string' || keyComparison === 'undefined' ) { return false }
-        // an own key named '__proto__' (JSON.parse yields one) is written through the
-        // Object.prototype accessor by both clones, so a clone never holds it as data
-        // and the loop reads the prototype where this check reads the value
+        // an own key named '__proto__' (JSON.parse yields one) is left out by both clones
+        // (#B1278), so the loop reads the prototype where this check reads the value
         if ( keyComparison === '__proto__' ) { return false }
         for (; t < tLen; ++t) {
             // the loop's own id list skips the same null slots
             if (newTarget[t] == null) { continue }
-            ids.add(newTarget[t][keyComparison]);
+            // #B1281 — by the key of `heldKey`; was: ids.add(newTarget[t][keyComparison])
+            key = newTarget[t][keyComparison];
+            ids.add( ( typeof(key) == 'number' ) ? '#' + key : ( typeof(key) == 'string' ) ? '"' + key : key );
         }
         for (; n < nLen; ++n) {
             el = options[n];
             // a null element stops the loop's scan: nothing after it is read
             if (el == null) { return true }
-            if ( typeof(el) != 'object' || ( el.constructor != Object && el.constructor != Array ) ) {
+            // #B1278 — the class as JSON.clone reads it: the function that the prototype names,
+            // never an own field named `constructor`
+            proto = ( typeof(el) == 'object' ) ? Object.getPrototypeOf(el) : null;
+            ctor  = (proto) ? proto.constructor : undefined;
+            if ( el === Object.prototype || ( typeof(ctor) != 'function' && typeof(ctor) != 'undefined' ) ) { ctor = Object }
+            // was: if ( typeof(el) != 'object' || ( el.constructor != Object && el.constructor != Array ) ) {
+            if ( ctor !== Object && ctor !== Array ) {
                 // JSON.clone hands back anything but a plain object or array as is
                 key = el[keyComparison];
             } else if ( !hasOwn.call(el, keyComparison) ) {
                 // the clone holds only own keys
-                key = ( el.constructor == Array ) ? [][keyComparison] : {}[keyComparison];
+                key = ( Array.isArray(el) ) ? [][keyComparison] : {}[keyComparison];
             } else {
                 key = el[keyComparison];
                 if ( typeof(key) == 'undefined' ) { key = null }
@@ -436,7 +443,7 @@ function Merge() {
             ) {
                 return false
             }
-            if ( !ids.has(key) ) { return false }
+            if ( !ids.has( ( typeof(key) == 'number' ) ? '#' + key : ( typeof(key) == 'string' ) ? '"' + key : key ) ) { return false }
         }
         return true
     };
@@ -457,6 +464,176 @@ function Merge() {
      */
     var isNaNElement = function(x) {
         return x !== x;
+    };
+
+    /**
+     * #B1281 — the key under which a value is kept in a Map or a Set of this file: a number or a
+     * text by a text of its own, anything else by itself. Two values share a key when `===` finds
+     * them equal (`0` and `-0`), and `NaN` has one. A number, or a text that reads as one, is
+     * never a key as it is: keep it so (`test/lib/merge-long-lists-b1281.test.js`, 02.10).
+     *
+     * @inner
+     * @private
+     * @param {*} value
+     * @returns {*} the key
+     *
+     * @example
+     * heldKey(1)   // '#1'
+     * heldKey('1') // '"1'
+     */
+    var heldKey = function(value) {
+        return ( typeof(value) == 'number' ) ? '#' + value : ( typeof(value) == 'string' ) ? '"' + value : value;
+    };
+
+    /**
+     * #B1281 — the ids that a merged collection holds: the `add` and `has` of a Set, under `heldKey`.
+     *
+     * @inner
+     * @private
+     * @constructor
+     * @param {Array} ids - The ids held at the start
+     *
+     * @example
+     * new IdSet([1, 'a']).has(1) // true
+     */
+    var IdSet = function(ids) {
+        this.keys = new Set();
+        for (var i = 0, len = ids.length; i < len; ++i) { this.add(ids[i]) }
+    };
+    IdSet.prototype.add = function(id) { this.keys.add(heldKey(id)) };
+    IdSet.prototype.has = function(id) { return this.keys.has(heldKey(id)) };
+
+    /**
+     * #B1281 — above this number of elements, the two lists together, `mergeArray` hands two
+     * plain lists to `mergeLongArrays`. Shorter ones keep the loops below.
+     *
+     * @constant
+     * @type {number}
+     * @private
+     */
+    var LONG_LIST = 32;
+
+    /**
+     * #B1281 — true when both lists start with an object that carries the comparison key:
+     * the collections that `mergeArray` compares on that key.
+     *
+     * @inner
+     * @private
+     * @param {Array}  options       - Source array
+     * @param {Array}  target        - Target array
+     * @param {string} keyComparison - The key a collection is compared on
+     * @returns {boolean} true for a pair of collections
+     *
+     * @example
+     * isCollectionPair([{ id: 1 }], [{ id: 2 }], 'id') // true
+     * isCollectionPair([1, 2], [{ id: 2 }], 'id')      // false
+     */
+    var isCollectionPair = function(options, target, keyComparison) {
+        var isKeyed = function(first) {
+            return ( first && typeof(first) == 'object' && typeof(first[keyComparison]) != 'undefined' ) ? true : false;
+        };
+        return isKeyed(options[0]) && isKeyed(target[0]);
+    };
+
+    /**
+     * #B1281 — what the non-override branch of `mergeArray` does with two plain lists, reading
+     * each list once: the number of copies of every value in the result, and in the part of the
+     * source already read, is kept in a `Map` instead of being counted again for each element.
+     * The result, its order, the identity of its elements and what is written into `target` are
+     * those of the loops of `mergeArray` (`test/lib/merge-long-lists-b1281.test.js` runs both on
+     * the same lists): keep the two in step.
+     *
+     * A `Map` matches as `===` does, but for `NaN`: each `NaN` of the target is kept, and one of
+     * the source is pushed only when the result holds none (#B1091).
+     *
+     * @inner
+     * @private
+     * @param {Array}  options       - Source array
+     * @param {Array}  target        - Target array (its holes are filled in place, as in `mergeArray`)
+     * @param {string} keyComparison - The key a collection is compared on
+     * @returns {Array} the merged list
+     *
+     * @example
+     * mergeLongArrays([25, 25, 'b'], [25, 'a'], 'id') // [25, 'a', 25, 'b']
+     */
+    var mergeLongArrays = function(options, target, keyComparison) {
+        var result = [], held = new Map(), read = new Map(), a = 0, k = null, x = null, y = null, key = null, isPlain = false, names = null, localKeyComparison = null;
+        // the copies of a value in the result; an object is never looked up, so it is not counted
+        var count = function(value, by) {
+            if ( typeof(value) == 'object' && value !== null ) { return }
+            var heldAs = heldKey(value);
+            held.set(heldAs, ( held.get(heldAs) || 0 ) + by);
+        };
+        var push = function(value) {
+            result.push(value);
+            count(value, 1);
+        };
+        var put = function(index, value) {
+            if ( index in result ) { count(result[index], -1) }
+            result[index] = value;
+            count(value, 1);
+        };
+        // the target's values, each once; its objects are not merged (see mergeArray)
+        for (; a < target.length; ++a) {
+            x = target[a];
+            if ( ( typeof(x) != 'object' || !x ) && ( x !== x || !held.get(heldKey(x)) ) ) { push(x) }
+        }
+        for (a = 0; a < options.length; ++a) {
+            x = options[a];
+            names = ( typeof(x) == 'object' && x !== null && !Array.isArray(x) ) ? Object.getOwnPropertyNames(x) : null;
+            localKeyComparison = ( names && names[0] ) ? names[0] : null;
+
+            // an object of the source fills a hole of the target (#B226, #B437)
+            if ( typeof(result[a]) == 'undefined' && typeof(x) == 'object' && x !== null ) {
+                if ( result !== target ) {
+                    result = target;
+                    held.clear();
+                    for (k = 0; k < target.length; ++k) {
+                        if ( k in target ) { count(target[k], 1) }
+                    }
+                }
+                if ( typeof(result[a]) == 'undefined' ) { put(a, {}) }
+                if ( result[a] !== null && typeof(result[a]) == 'object' ) {
+                    for (k in x) {
+                        // #B446, #B849
+                        if ( isUnsafeMergeKey(k) ) { continue }
+                        if ( !hasOwn.call(result[a], k) ) { result[a][k] = x[k] }
+                    }
+                }
+                continue
+            }
+
+            isPlain = ( typeof(x) != 'object' || !x );
+            key     = ( isPlain ) ? heldKey(x) : null;
+            // a number that the source repeats more often than the result holds it (#B436)
+            if ( typeof(x) == 'number' && x === x ) {
+                read.set(key, ( read.get(key) || 0 ) + 1);
+                if ( held.get(key) && read.get(key) > held.get(key) ) {
+                    push(x);
+                    continue
+                }
+            }
+
+            y = target[a];
+            if (
+                y != null && !/null/i.test(y) && x != null
+                && typeof(y[keyComparison]) != 'undefined'
+                && typeof(x[keyComparison]) != 'undefined'
+                && y[keyComparison] == x[keyComparison]
+            ) {
+                put(a, y);
+            } else if ( isPlain && !held.get(key) ) {
+                push(x);
+            } else if (
+                y != null && !/null/i.test(y) && x != null
+                && typeof(y[localKeyComparison]) != 'undefined'
+                && typeof(x[localKeyComparison]) != 'undefined'
+                && y[localKeyComparison] == x[localKeyComparison]
+            ) {
+                put(a, y);
+            }
+        }
+        return result;
     };
 
     /**
@@ -525,7 +702,7 @@ function Merge() {
                     newTargetIds.push(newTarget[nt][keyComparison]);
                 }
                 // #B1078 — the ids in a Set for the membership tests below (NaN is never found, as with indexOf)
-                var newTargetIdSet = new Set(newTargetIds);
+                var newTargetIdSet = new IdSet(newTargetIds);
 
                 var _options    = JSON.clone(options);
                 var index       = 0;
@@ -615,7 +792,15 @@ function Merge() {
             }
         }
 
-        if (newTarget.length == 0 && target.length > 0) {
+        // #B1281 — two plain lists that are long together are merged by reading each one once; a pair
+        // of collections is rebuilt from the target below, so it needs no list of its values here
+        // was: if (newTarget.length == 0 && target.length > 0) {
+        var isCollection = isCollectionPair(options, target, keyComparison);
+        if ( !isCollection && target.length > 0 && options.length + target.length > LONG_LIST ) {
+            newTarget = mergeLongArrays(options, target, keyComparison);
+            return newTarget;
+        }
+        if (!isCollection && newTarget.length == 0 && target.length > 0) {
             // ok, but don't merge objects
             a = 0;
             for (; a < target.length; ++a ) {
@@ -662,7 +847,7 @@ function Merge() {
                 }
                 // #B1078 — the ids in a Set, for the membership test below. `indexOf` never
                 // finds NaN (NaN !== NaN): the test skips the Set for it, as before.
-                var newTargetIdSet = new Set(newTargetIds);
+                var newTargetIdSet = new IdSet(newTargetIds);
                 a = 0;
                 for (; a < aLen; ++a) {
 
@@ -691,6 +876,9 @@ function Merge() {
 
                                     break end;
                                 }
+                                // #B1284 — the result holds this key already: the element can never be
+                                // pushed nor end a scan, so no later scan starts from it again
+                                next = n+1;
 
                             } else if( _options[n] != null && typeof(_options[n][keyComparison]) != 'undefined' && _options[n][keyComparison] === newTarget[a][keyComparison] ) {
 

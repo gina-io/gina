@@ -1,0 +1,3 @@
+kind: Security
+body: 'On the server, a validation rule applies to a nested field at most 64 levels below its top-level field, and under a dotted name of at most 1,024 characters. A rule on any other nested field has no effect, and the body still reaches the action whole. There was no limit before. Restart the bundle (#B1307).'
+time: 2026-12-26T23:40:27+01:00
