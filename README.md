@@ -8,7 +8,7 @@ MVC framework for Node.js and Bun with built-in HTTP/2, multi-bundle architectur
 
 - **HTTP/2 first.** Built-in `isaac` server with TLS, h2c, ALPN, HTTP/1.1 fallback, and full CVE hardening (Rapid Reset, CONTINUATION flood, RST flood, HPACK bomb) — all on by default.
 - **Multi-bundle.** One project hosts multiple independent bundles (API, web, admin, …). Each bundle has its own routing, controllers, models, and config. Share code via the project layer.
-- **Scope isolation.** Run `local`, `beta`, and `production` from the same codebase. Scopes propagate through routing, config interpolation, and data (every DB record is stamped with `_scope`).
+- **Scope isolation.** Run `local`, `beta`, and `production` from the same codebase. Scopes propagate through routing, config interpolation, and data (the Couchbase connector stamps each document it inserts with `_scope`; with the other connectors your queries use the active scope themselves).
 - **Batteries included.** Forms & validation, sessions, uploads, async jobs, response caching, CSRF, security headers, route authorization, audit trail, i18n, OpenAPI + MCP generation — built in, not bolted on.
 
 ## Features
@@ -17,16 +17,16 @@ MVC framework for Node.js and Bun with built-in HTTP/2, multi-bundle architectur
 | --- | --- |
 | HTTP/2 server | Built-in `isaac` engine — TLS, h2c, ALPN, HTTP/1.1 fallback, 103 Early Hints, RFC 9218 request priorities, CVE-hardened |
 | Multi-bundle | One project, N independent bundles with shared config and project layer |
-| Scope isolation | `local` / `beta` / `production` — per-request and per-record |
+| Scope isolation | `local` / `beta` / `production` — in routing, in configuration, and in data through `_scope` |
 | MVC routing | `routing.json` — declare routes in config, not code; an index built once per routing table narrows each cold match to the rules the URL could reach, and a hot path is served from the route cache |
 | Fast lane | Opt-in JSON routes without a controller — `param.lane` names a handler module under `lanes/` that answers with `ctx.json()` / `ctx.error()`; the request id, CORS, the bundle's session and CSRF middleware, the metrics and the error envelope stay as on any route |
 | Async/await | Controller actions can be `async`; rejections routed to `throwError` automatically |
 | WebSockets | WS routes in `routing.json` (`"method": "ws"` + channel handlers, `:param` paths); WebSocket-over-HTTP/2 (RFC 8441) |
 | ORM / entities | EventEmitter-based entity system; SQL files auto-wired to entity methods |
-| Connectors | Couchbase, MongoDB, ScyllaDB / Cassandra, MySQL, PostgreSQL, Redis, SQLite, AI (LLM) — loaded from project `node_modules` |
+| Connectors | Couchbase, MongoDB, ScyllaDB / Cassandra, MySQL, PostgreSQL, Redis, SQLite, DuckDB, AI (LLM) — loaded from project `node_modules` |
 | AI connector | Any LLM provider via named protocol (`anthropic://`, `openai://`, `ollama://`, …) — unified `.infer()`, token streaming via `.stream()`, inference-as-a-job via `self.inferAsync()` |
 | Template engine | [`@rhinostone/swig`](https://github.com/gina-io/swig) — maintained fork with CVE-2023-25345 patched; streaming SSE/chunked via `renderStream()`. Nunjucks supported as opt-in via `render.engine = "nunjucks"` or per-section `"ext": ".njk"` |
-| Forms & validation | One rule engine for client and server — live checks, cross-field rules, ARIA states, localised messages; the server enforces the same rules on submit. A form can swap its HTML answer into any element of the page, htmx-style (`data-gina-form-target` / `-swap` / `-select`), and update elements elsewhere out of band (`data-gina-swap-oob`); the server can retarget, reswap or reselect that answer with `X-Gina-Retarget` / `-Reswap` / `-Reselect` response headers. Two answers replacing the same region coordinate on their own — derived from the swap strategy, with no attribute to write — and `data-gina-form-sync` overrides that where it is wrong, while `data-gina-form-disabled-elt` holds controls disabled for the life of a request |
+| Forms & validation | One rule engine for client and server — live checks, cross-field rules, ARIA states, localised messages; on the server the same engine checks the body sent to a route that declares a DTO (`param.dto`), and answers `422` with the errors per field. A form can swap its HTML answer into any element of the page, htmx-style (`data-gina-form-target` / `-swap` / `-select`), and update elements elsewhere out of band (`data-gina-swap-oob`); the server can retarget, reswap or reselect that answer with `X-Gina-Retarget` / `-Reswap` / `-Reselect` response headers. Two answers replacing the same region coordinate on their own — derived from the swap strategy, with no attribute to write — and `data-gina-form-sync` overrides that where it is wrong, while `data-gina-form-disabled-elt` holds controls disabled for the life of a request |
 | DTOs | `gina.dto` schema builder — request validation with localised 422s (`param.dto`), response shaping (`param.responseDto`), JSON Schema export |
 | Sessions | Hardened session plugin (SameSite / HttpOnly / Secure defaults) — Redis, SQLite, MongoDB, Couchbase, and ScyllaDB stores; session-id rotation on login, per-bundle login and remember-me cookie lifetimes from `security.json`, opt-in absolute timeout, record destroyed on logout |
 | File uploads | Multipart via the maintained [`@rhinostone/busboy`](https://github.com/gina-io/busboy) fork — named upload groups with per-group extension allow-lists, size / count limits, and target dirs |
@@ -69,62 +69,52 @@ open http://localhost:3100
 
 > **npm 12+** blocks install scripts by default, and gina's post-install bootstraps `~/.gina` and the framework dependencies. Install with `npm install -g gina@latest --allow-scripts=gina`, or allow it once for all global installs with `npm config set allow-scripts=gina --location=user`. (Not needed on npm ≤ 11.)
 
-## What's in 0.7.17
+## What's in 0.7.18
 
-> **Restart your bundles *and* rebuild them.** Several changes in this release
-> are in the browser bundle (the link and popin plugins, the dev Inspector
-> bar), so `gina.min.js` changed and `gina bundle:restart` alone leaves the old
-> client running: rebuild each consuming bundle, then restart it. If your build
-> copies `gina.min.js` into your own static files, rebuild that copy before the
-> restart. If the framework daemon's environment holds `GINA_LOG_FORMAT`,
-> restart the daemon too.
+> **Restart your bundles, and rebuild them.** The restart alone brings the
+> server half of every change. `gina.min.js` changed too: rebuild each bundle
+> that serves it (`gina bundle:build`), then restart it, so that a form nests
+> its fields in the browser as the server does. If your build copies
+> `gina.min.js` into your own static files, rebuild that copy before the
+> restart.
 
-> **Read before upgrading — some changes can change what you see.** A MySQL,
-> PostgreSQL or ScyllaDB entry with a wrong host or port is now reported after
-> 50 seconds instead of at once, and a MySQL or PostgreSQL query during an
-> outage takes up to 2 seconds to fail: `readyTimeout` and `retryTimeout` on
-> the connector entry change these limits. `gina.popin.on()` handlers that
-> never ran now run. A link with an `id` of its own in popin content now loads
-> its page instead of closing the popin. A Cmd/Ctrl, Shift or Alt click on a
-> popin link is the browser's. Over HTTP/1.1, a request refused past a size
-> limit gets its answer, and its connection then serves the next request or
-> closes within about two seconds, instead of closing at once. The log now
-> masks a URL password that has no user (`redis://:PASSWORD@host`). Under
-> `gina-container`, a `GINA_*` variable that had no effect takes effect. The
-> [migration notes](https://gina.io/docs/migration) list every change.
+> **Read before upgrading — what to check.** If a form writes a number
+> of its own in the brackets of a field name, a record id for example
+> (`units[1042][name]`), that level can now arrive as an object keyed by those
+> numbers instead of a list. If you set
+> `GINA_CACHE_NAMESPACE` to a value that does not change with the release and
+> a route uses the `fs` output cache, run `gina cache:clear @<project>` once.
+> If the folder of a project, or a folder above it, holds a `,` or a `;`,
+> compare its path in `gina project:list --more` with the real one before you
+> run any `project:` command on it. A field ruled `isString`, or declared
+> `dto.string()`, is refused when a form sends it as a list or as nested
+> fields. Page code that looks for a negative `gina.session.timeout` must
+> test `0` instead. With the Couchbase session store, a visitor who has a
+> session gets a `500` while the database cannot be read, where the page used
+> to be served as to an anonymous visitor. A route whose first folder holds a character such as
+> `(`, `+` or `|`, and whose URL ends with a file extension, is now answered
+> as a static file. The
+> [migration notes](https://gina.io/docs/migration) have the details.
 
-**A sessions and connectors release.** A session removed by a logout is no
-longer created again by a request that was still running, a refused upload no
-longer stalls its connection, a long URL no longer holds a bundle up while it
-is logged, a bundle waits for a database that is not up
-yet, and a MySQL or PostgreSQL query waits out a short outage and can have a
-time limit. Also: a time limit for `data-gina-link` requests, popin events and
-links that work as the guide says, watched files that survive an editor's
-save, and newer `ws` and JSZip copies. Full detail in
-[CHANGELOG.md](./CHANGELOG.md).
+**A security release.** Upgrade every bundle: six of the fifteen security
+fixes (#B1276, #B1288, #B1300, #B1302, #B1281, #B1304) concern all of them. Full detail in [CHANGELOG.md](./CHANGELOG.md).
 
-- **Security — a session removed by a logout is not created again (#B1204, #B1205).** A request that was still running when the user logged out wrote its copy of the session back when it ended, so the old session id was valid again until it expired. A session loaded from the store now only replaces its record, and a request that changed nothing no longer overwrites what another request saved.
-- **Security — a refused upload no longer stalls its HTTP/1.1 connection (#B1208, #B1200).** When gina refused a request whose body was still arriving, the rest of that body stayed unread on the kept-alive connection. From about 128 KB of it, the next request on that connection, which behind a proxy can be another client's, waited about six seconds, then failed. gina now answers, then reads and drops the rest, for two seconds or 8 MB at most (`upload.maxFieldsSize` when that is larger).
-- **Security — a long URL no longer holds a bundle up while it is logged (#B1210).** The built-in log redaction rule that masks a URL's password took a time that grew with the square of the length on some texts, so one request with a long URL, sent without an account, kept the bundle from answering anything else for a while: about 140 ms for a 404 on a 16 KB URL. It now reads each URL once, and it also masks a URL password that has no user (`redis://:PASSWORD@host`).
-- **Security — `ws` 8.23.4 or later (#S34).** Two denial-of-service advisories, GHSA-rx28-c24h-x234 and GHSA-8862-65x6-997w, cover the versions gina allowed; a bundle with `ioServer` hands gina's own `ws` to engine.io.
-- **Security — the JSZip copy behind `lib/archiver` is 3.10.2 (#S33).** Two advisories match the previous copy, 3.2.1, on its reading side, which gina uses in `decompress()` only. `decompress()` now checks every entry name before it writes anything.
-- **Added — MySQL and PostgreSQL queries wait out a short outage, and can have a time limit (#B1195).** A query that needs a connection while the server is down tries again for up to 2 seconds (`retryTimeout`); a statement already sent is never sent again. `queryTimeout`, off by default, limits how long a statement waits for its answer.
-- **Added — a time limit for `data-gina-link` requests (#B283).** `new LinkHandler({ timeout: 15000 })` for every link of a handler, `data-gina-link-timeout` on one link; off unless you set it.
-- **Added — `gina connector:audit` (#CN14).** It reports the known vulnerabilities of the npm drivers behind a project's connectors, from `npm audit`, and exits 1 at or above `--audit-level` (`high` by default) or when the audit could not run, so it can gate a CI step.
-- **Added — `gina container:logs` and `gina container:rm` (#K8s9).** `container:logs` prints the log of a container on the container host, running or exited, so a container that failed at boot can say why: `--tail=<n>` keeps the last lines, `--follow` prints until the container ends, `--stream` writes JSON lines. `container:rm` removes one container; a running one needs `--force`.
-- **Fixed — a database that is not up yet no longer ends the boot (#B1195, #B1198).** The MySQL, PostgreSQL and ScyllaDB connections are retried at boot until `readyTimeout`, 50 seconds by default as for Couchbase; a refused password is still reported at once. A very large `readyTimeout` on a Couchbase entry no longer ends the boot.
-- **Fixed — `keep-params` no longer sends the query to another host (#B1212).** A redirect route whose `param.path` starts with `//` names another host, and it received the query of the request. Only a local target gets it now, as the routing guide says.
-- **Fixed — popins (#B1182, #B803, #B1201, #B804, #B1011).** A click with Cmd/Ctrl, Shift or Alt held on a popin link is left to the browser; `gina.popin.on()` hears every popin, and an open served by the preload fires `loaded`; an element with an `id` of its own works in popin content as one without.
-- **Fixed — `gina --status` and `gina -t` work (#B1213).** `gina help` listed both, and both answered « not a valid command ». They run `framework:status`, which now also lists the bundles running and their count, whether the framework runs or not.
-- **Fixed — sessions and entities (#B1207, #B1196, #B1206, #B520).** A cookie lifetime changed alone is kept with the Redis and SQLite stores; a lost MySQL connection answers an entity method once; the Couchbase v4 connector prints no deprecation with SDK 4.8; a numbered entity event (`user#insert1`) no longer throws, and neither does loading a model already registered for the bundle (#B556).
-- **Fixed — `gina image:run` no longer prints the text of a malformed env entry (#B1220).** A value that spans lines in the `--env-file`, such as a private key, is refused on its second line, and that line was printed. The message now names the place, never the text: look for « invalid env entry » and « invalid env key » in the logs of earlier `image:run` commands.
-- **Fixed — `gina connector:add --install` recognises `bun.lock` (#B1214).** In a project with the text lockfile that current Bun writes, it ran `npm install`; it now runs `bun add`.
-- **Fixed — variables reach the bundles (#B532, #B570).** `GINA_LOG_FORMAT=json` set on `gina start` applies to the bundles the daemon starts, and under `gina-container` `getEnvVar()` finds the container's own `GINA_*`, `VENDOR_*` and `USER_*` variables.
-- **Fixed — a redirect route's `param.url` without a scheme gets one over HTTP/1.1 (#B503).** A host written without a scheme answered `Location: undefined://…`; it now takes the scheme the client used when the request came through a reverse proxy, else the bundle's `server.scheme`. HTTP/2, which already used the request's own scheme, is unchanged.
-- **Fixed — a watched file stays watched when a save replaces it (#B642).** In dev mode, a bundle controller saved that way reloads on the next request, and the Inspector bar no longer keeps a page out of the browser's back/forward cache (#B1202).
-- **Fixed — a control request past 4 KB keeps its `400` over HTTP/1.1 (#B1209).** A `POST` to `/_gina/maintenance` or `/_gina/instrument` whose body passed their 4 KB limit was answered `400`, then the connection closed with the rest of the body unread, so a client still sending it often read a reset instead of the answer. gina now reads and drops the rest after the answer, within the bounds of a refused upload.
-- **Fixed — `gina bundle:start` says what to run when a bundle has no port in the environment (#B652),** and the settings template no longer holds an `engine.io` block that nothing read (#B741), nor a comment saying that `maxEntries: 0` removes the cache limit (#B787).
-- **Fixed — a plain-http bundle on the express engine starts without a certificate (#B1103).** The express engine read the TLS key and certificate whatever the scheme, so a bundle serving plain `http` with no certificate on disk stopped at boot. It now reads them only for `https`, as the isaac engine does, and an `https` bundle whose certificate cannot be read stops with the same error as on isaac.
+- **Security — a very high list index in a field name no longer builds a list of that length (#B1276).** A request body, a query string or a form may open at most 1,000 empty list slots in all. Past that, an index is a key and its level is an object: `a[9999999]=1` gives `{ a: { 9999999: '1' } }`. A list sent in ascending order from 0 is unchanged, whatever its length.
+- **Security — the server form validator follows a field's path through the data's own fields (#B1285).** It writes the outcome of each rule back along that path. A key named `__proto__`, or a bracket name with a segment of that name, is not a field. This covers `gina.plugins.Validator(rules, data, formId)` and the routes that declare a DTO (`param.dto`).
+- **Security — `JSON.clone()` copies an object that has a field named `constructor` (#B1278).** Such an object was returned as it is, not copied. The class of an object is now read from its prototype, in the server copy and in the browser copy. The server form validator builds its fields from such copies.
+- **Security — a nested field name names a key of the data (#B1288).** A bracket name (`a[b]=1`) is nested through the own keys of the data only. A segment such as `count` or `toString`, which every object inherits, is an ordinary key: `count[min]=1` gives `{ count: { min: '1' } }`.
+- **Security — a field name holds at most 64 `[` (#B1300).** A name with more is ignored, and the other fields are kept, in a body, a query string, a multipart text field and the forms that the browser validator sends.
+- **Security — a static URL is recognised by the text of its first folder (#B1302).** A folder name that holds a character such as `(`, `+` or `|` is handled like any other: `/(x)/y.js` is a static file, answered 404 when there is none.
+- **Security — a long list, a long value and a long header are read once (#B1281, #B1304, #B1305).** In `lib/merge`; in the expressions that read the ending of a URL, the `Origin` and the `Range`; in the `trim`, `is` and `isJsonWebToken` rules; in the filters of a collection. Every result is the same as before.
+- **Security — a rule reaches a nested field at most 64 levels deep (#B1307).** On the server, a rule on a deeper field, or on one under a dotted name of more than 1,024 characters, has no effect, and the action still receives the whole body.
+- **Security — `isString` refuses an object or a list (#B1294).** So does a `dto.string()` field. Both answered valid for them. A number or a boolean still passes `isString`.
+- **Security — a DTO field is sent under its own name only (#B1296).** On a route with a DTO (`param.dto`), a declared field sent with brackets (`nick[x]` for `nick`) gets a `422`: it was nested into the field after its rules had run.
+- **Security — the server form validator writes into a list only at a slot it holds (#B1291).** Never its `length`, never a slot past its end.
+- **Security — the `fs` output cache gives each URL a file of its own (#B1233).** The file was named after the request URL as the client sent it. A URL that cannot be a file name as it is, for example with a `..` segment, is now stored under a SHA-256 name inside the folder of its bundle, and a URL too long for a file name is cached like any other. `memory`, the default, and `redis` write no file.
+- **Security — the names of the data a redirect carries are read in one pass (#B1275).** `self.redirect()` compares each field name with a list, to leave credentials out. The time that took grew faster than the length of the name. The same names are matched.
+- **Fixed — `gina.session.timeout` counts from the page's own load (#B1297).** In the browser it compared the server's clock with the visitor's, so it could be negative, and it was `null` for a session without a `lastModified`. It is now what the session has left when the page is rendered, counted down from there.
+- **Fixed — a database error no longer signs a visitor out of a Couchbase session (#B1313).** With driver 4.x, a timeout or a lost connection while the session was read counted as « no session », and the visitor got a new, empty one. The request now answers `500`, as with the other session stores, and the visitor is still signed in on the next one.
+- **Fixed — a folder whose name holds a `,` or a `;` is used as it is (#B1234).** Gina's path helper cut a path at those characters, so `mkdirSync()` made `a/b` for `a,b`, and `gina project:add --path=/srv/a,b/` registered `/srv/a/b`, the folder that `gina project:remove --force` then deleted.
 
 ## Documentation
 
