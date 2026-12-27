@@ -246,7 +246,7 @@ describe('#B989 §01 — sessionBlock(req): when a request has a block, and what
         var b = h.sessionBlock({ session: { id: 'sid-1', cookie: { _expires: expiry } } });
         var after = Date.now();
         assert.ok(b, 'a block');
-        assert.deepEqual(Object.keys(b), ['id', 'lastModified', 'createdAt', 'expiresAt', 'timeout']);
+        assert.deepEqual(Object.keys(b), ['id', 'lastModified', 'createdAt', 'expiresAt', 'timeout', 'remaining']);
         assert.equal(b.id, 'sid-1');
         assert.equal(b.lastModified, undefined);
         assert.equal(b.createdAt, undefined);
@@ -309,7 +309,7 @@ describe('#B989 §02 — addSessionBlock(data, req): where the block goes (the s
         var h = helper();
         var data = { page: { data: { session: { user: 'x' } } } };
         var b = h.addSessionBlock(data, session('sid-A'));
-        assert.deepEqual(Object.keys(data.page.data.session), ['user', 'createdAt', 'expiresAt', 'timeout']);
+        assert.deepEqual(Object.keys(data.page.data.session), ['user', 'createdAt', 'expiresAt', 'timeout', 'remaining']);
         assert.equal(data.page.data.session.expiresAt, b.expiresAt);
     });
 });

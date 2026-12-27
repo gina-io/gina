@@ -498,7 +498,7 @@ describe('06 - source pins', function () {
     });
 
     it('both collection branches test membership in a Set kept with the id list', function () {
-        assert.equal(count(code, 'new Set(newTargetIds)'), 2);
+        assert.equal(count(code, 'new IdSet(newTargetIds)'), 2);
         assert.equal(count(code, '_options[a][keyComparison] === _options[a][keyComparison] && newTargetIdSet.has(_options[a][keyComparison])'), 1);
         assert.equal(count(code, '_options[a][keyComparison] !== _options[a][keyComparison] || !newTargetIdSet.has(_options[a][keyComparison])'), 2);
         assert.equal(count(code, '_options[n][keyComparison] !== _options[n][keyComparison] || !newTargetIdSet.has(_options[n][keyComparison])'), 1);

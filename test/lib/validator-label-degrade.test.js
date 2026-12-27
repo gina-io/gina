@@ -286,9 +286,9 @@ describe('05 - every replace() call site passes the label key it resolves', func
         });
     }
 
-    it('there are exactly 29 live call sites', function () {
+    it('there are exactly 30 live call sites', function () {
         // A new call site must be threaded too; this trips when one is added unthreaded.
-        assert.equal(callSites().length, 29);
+        assert.equal(callSites().length, 30);
     });
 
     it('each site passes, as its 3rd argument, the same key it reads from local.errorLabels', function () {

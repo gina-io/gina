@@ -123,7 +123,7 @@ describe('03 - source pin (comment-stripped; the `// was:` record cannot trip it
         var e = code.indexOf('var parseObject = function', s);
         assert.ok(s > -1 && e > s, 'parseCollection not isolatable');
         var body = code.slice(s, e);
-        assert.match(body, /parseObject\(collection\[i\], \{\}\)/, 'each object element gets its own accumulator');
+        assert.match(body, /parseObject\(collection\[i\], \{\}, budget\)/, 'each object element gets its own accumulator');
         assert.match(body, /!Array\.isArray\(collection\[i\]\)/, 'a nested array is not parsed as an object');
         assert.match(body, /: collection\[i\];/, 'any other element is kept as it is');
         assert.doesNotMatch(body, /parseObject\(collection\[i\], obj\)/, 'the root array must not be the accumulator');
@@ -142,14 +142,14 @@ describe('04 - the built bundles carry the fix (dist pins)', function () {
 
     it('04.1 - #B936: gina.js carries the fixed loop once and no longer the root accumulator', function () {
         assert.equal(count(distJs, "obj[i] = ( collection[i] !== null && typeof(collection[i]) == 'object' && !Array.isArray(collection[i]) )"), 1);
-        assert.equal(count(distJs, '? parseObject(collection[i], {})'), 1);
+        assert.equal(count(distJs, '? parseObject(collection[i], {}, budget)'), 1);
         assert.equal(count(codeOnly(distJs), 'parseObject(collection[i], obj)'), 0);
     });
 
     it('04.2 - #B936: gina.min.js carries the minified guard once, and not the root-accumulator shape', function () {
         // identifier-agnostic; Closure may emit the guard as written or inverted (it inverts it today,
-        // inside the inlined parseBody: `y[U]=O[U]===null||typeof O[U]!='object'||Array.isArray(O[U])?O[U]:h(O[U],{})`)
-        var fixed = /([\w$]+)\[([\w$]+)\]\s*=\s*(?:([\w$]+)\[\2\]\s*===\s*null\s*\|\|\s*typeof\s+\3\[\2\]\s*!=\s*['"]object['"]\s*\|\|\s*Array\.isArray\(\s*\3\[\2\]\s*\)\s*\?\s*\3\[\2\]\s*:\s*[\w$]+\(\s*\3\[\2\]\s*,\s*\{\s*\}\s*\)|null\s*!==\s*([\w$]+)\[\2\]\s*&&\s*['"]object['"]\s*==\s*typeof\s+\4\[\2\]\s*&&\s*!\s*Array\.isArray\(\s*\4\[\2\]\s*\)\s*\?\s*[\w$]+\(\s*\4\[\2\]\s*,\s*\{\s*\}\s*\)\s*:\s*\4\[\2\])/g;
+        // inside the inlined parseBody: `y[U]=O[U]===null||typeof O[U]!='object'||Array.isArray(O[U])?O[U]:h(O[U],{},q)`)
+        var fixed = /([\w$]+)\[([\w$]+)\]\s*=\s*(?:([\w$]+)\[\2\]\s*===\s*null\s*\|\|\s*typeof\s+\3\[\2\]\s*!=\s*['"]object['"]\s*\|\|\s*Array\.isArray\(\s*\3\[\2\]\s*\)\s*\?\s*\3\[\2\]\s*:\s*[\w$]+\(\s*\3\[\2\]\s*,\s*\{\s*\}\s*,\s*[\w$]+\s*\)|null\s*!==\s*([\w$]+)\[\2\]\s*&&\s*['"]object['"]\s*==\s*typeof\s+\4\[\2\]\s*&&\s*!\s*Array\.isArray\(\s*\4\[\2\]\s*\)\s*\?\s*[\w$]+\(\s*\4\[\2\]\s*,\s*\{\s*\}\s*,\s*[\w$]+\s*\)\s*:\s*\4\[\2\])/g;
         var m = distMin.match(fixed) || [];
         assert.equal(m.length, 1, 'gina.min.js carries ' + m.length + ' minified #B936 guards; expected 1');
         // the pre-fix shape `x[V]=h(P[V],x)`: the element parsed with the array itself as its accumulator

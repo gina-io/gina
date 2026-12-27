@@ -375,13 +375,13 @@ describe('validator-case-rules-b885 §02 — source pins', function () {
     });
 
     it('02.3 - CONTROL: premise — both JSON.clone implementations return a non-plain object as is', function () {
-        var line = 'if (source.constructor != Object && source.constructor != Array) return source;';
+        var line = 'if (ctor !== Object && ctor !== Array) return source;';
         var poly = fs.readFileSync(POLYFILL, 'utf8');
         var server = fs.readFileSync(SERVER_CLONE, 'utf8');
         var polyBody = between(poly, 'var clone = function(source, target) {', 'JSON.clone = clone;', 'polyfill clone');
         var serverBody = between(server, 'function JSONClone(source, target) {', 'module.exports = JSONClone', 'server clone');
-        assert.ok(polyBody.indexOf(line) > -1, 'the browser clone keeps a RegExp condition by reference');
-        assert.ok(serverBody.indexOf(line) > -1, 'the server clone keeps a RegExp condition by reference');
+        assert.ok(activeLines(polyBody).indexOf(line) > -1, 'the browser clone keeps a RegExp condition by reference');
+        assert.ok(activeLines(serverBody).indexOf(line) > -1, 'the server clone keeps a RegExp condition by reference');
     });
 
     it('02.4 - CONTROL: premise — checkFieldAgainstRules deletes each adjudicated field from the object it is handed', function () {

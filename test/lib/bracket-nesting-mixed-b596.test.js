@@ -173,7 +173,7 @@ describe('02 - the global nestBracketNotationKey (the multipart field capture)',
     it('02.1 - CONTROL: it is helpers/data parseLocalObj', function () {
         // whitespace-free: Bun's Function#toString reprints the source (`k + 1`, `obj[_key]`)
         assert.equal(typeof nestBracketNotationKey, 'function');
-        assert.ok(nestBracketNotationKey.toString().replace(/\s+/g, '').indexOf('parseLocalObj(obj[_key],key,k+1,value)') > -1,
+        assert.ok(nestBracketNotationKey.toString().replace(/\s+/g, '').indexOf('parseLocalObj(obj[_key],key,k+1,value,budget)') > -1,
             'the global is not the data helper\'s parseLocalObj');
     });
 
@@ -226,8 +226,8 @@ describe('04 - both twins carry the same #B596 block', function () {
     });
 
     it('04.3 - CONTROL: the recursive call the block sits above is in both sources', function () {
-        assert.ok(dataSrc.indexOf('parseLocalObj(obj[ _key ], key, k+1, value);') > -1, 'helpers/data recursion not found');
-        assert.ok(mainSrc.indexOf('nestBracketNotationKey(obj[ _key ], key, k+1, value);') > -1, 'validator recursion not found');
+        assert.ok(dataSrc.indexOf('parseLocalObj(obj[ _key ], key, k+1, value, budget);') > -1, 'helpers/data recursion not found');
+        assert.ok(mainSrc.indexOf('nestBracketNotationKey(obj[ _key ], key, k+1, value, budget);') > -1, 'validator recursion not found');
     });
 });
 

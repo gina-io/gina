@@ -1,6 +1,11 @@
 /**
  * JSON.clone
- * Clone JSON object
+ * Deep copy of a plain object or of an array. At any depth, a value of another class (a Date, a RegExp, a
+ * Buffer, an Error, a class instance, an object without a prototype) is not copied: the copy holds the same
+ * object. The class is the function that the prototype names, so a field named `constructor` is data like
+ * any other. The copy of an array is an array; any other copy is a plain object, with own keys only.
+ * An own key named `__proto__` is left out of the copy, and an own `undefined` becomes `null`, with a
+ * warning in the log. An object that refers to itself cannot be copied: the call throws a RangeError.
  *
  * This is the one server implementation: `gina/utils/prototypes.js` and
  * `gina/framework/version/helpers/prototypes.js` both require it. Changes made
@@ -11,28 +16,28 @@
  * @param {object} [target]
  *
  * @returns {object} cloned JSON object
+ *
+ * @example
+ * var conf = { a: { b: 1 }, constructor: 'x' }, copy = JSON.clone(conf);
+ * copy.a.b = 2;        // conf.a.b is still 1
+ * copy.constructor     // 'x'
  **/
 function JSONClone(source, target) {
     if (source == null || typeof source != 'object') return source;
-    if (source.constructor != Object && source.constructor != Array) return source;
+    // #B1278 — the class is read from the prototype: `source.constructor` read an own field of that
+    // name first, so a plain object holding one was taken for a class instance and returned as it is.
+    // Only a function names a class. Anything else found under that name is data, also on the prototype:
+    // `Object.assign()` gives its target the prototype that an own `__proto__` key of the source holds.
+    // `Object.prototype` is copied too: a copy is never that shared object.
+    // was: if (source.constructor != Object && source.constructor != Array) return source;
+    // (a block that rebuilt a Date, a RegExp, a Function, a String, a Number or a Boolean stood here:
+    // the line above it had already returned all six as they are)
+    var proto = Object.getPrototypeOf(source), ctor = (proto) ? proto.constructor : undefined;
+    if ( source === Object.prototype || ( typeof(ctor) != 'function' && typeof(ctor) != 'undefined' ) ) { ctor = Object }
+    if (ctor !== Object && ctor !== Array) return source;
 
-    if (
-        source.constructor == Date
-        || source.constructor == RegExp
-        || source.constructor == Function
-        || source.constructor == String
-        || source.constructor == Number
-        || source.constructor == Boolean
-    ) {
-        return new source.constructor(source);
-    }
-
-
-    try {
-        target = target || new source.constructor();
-    } catch (err) {
-        throw err;
-    }
+    // was: target = target || new source.constructor();
+    target = target || ( Array.isArray(source) ? [] : {} );
 
     // #P39 — a dead sibling allocation was removed here: a per-recursion-level
     // key array was built and never read, feeding the GC one throwaway array
@@ -46,7 +51,9 @@ function JSONClone(source, target) {
 
     while (i<len) {
         let key = srcObjProps[i];
-        if (key == 'undefined') {
+        // #B1278 — an own `__proto__` key (JSON.parse makes one) is left out: written on the copy, it
+        // would set the prototype of the copy instead of a field.
+        if (key == 'undefined' || key == '__proto__') {
             i++;
             continue;
         }
