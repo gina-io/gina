@@ -185,7 +185,7 @@ This scaffolds `src/<bundle>/templates/` (Swig layout + example content page) an
 
 **Template file resolution** — `self.render(data)` resolves:
 ```
-src/<bundle>/templates/html/content/<namespace>/<route-name>.html
+src/<bundle>/templates/html/<namespace>/<route-name>.html
 ```
 - `<namespace>` = the `namespace` field in `routing.json`
 - `<route-name>` = the route **key** in `routing.json` (not the action name)
@@ -636,7 +636,7 @@ gina bundle:restart <bundle> @<project> # Restart a bundle
 gina project:start @<project> --env=dev # Start all bundles in a project
 gina project:stop @<project>            # Stop all bundles in a project
 gina project:restart @<project>         # Restart all bundles in a project
-gina bundle:add <bundle> @<project>     # Scaffold a new bundle (overwrites existing src)
+gina bundle:add <bundle> @<project>     # Scaffold a new bundle (keeps an existing src; --replace overwrites it)
 gina bundle:add <bundle> @<project> --import  # Register existing bundle (preserves src)
 gina bundle:remove <bundle> @<project>  # Remove a bundle
 gina bundle:list @<project>             # List bundles (status, port summary, running state)
