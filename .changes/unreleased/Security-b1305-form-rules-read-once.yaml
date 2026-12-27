@@ -1,3 +1,0 @@
-kind: Security
-body: 'The `trim` rule, an `is` condition, `isJsonWebToken` and the filters of a collection (`lib/collection`) read a value once, and a condition lists only the field names that it refers to. Every verdict and every trimmed value is the same as before. Restart the bundle, and re-bake the bundles that serve the browser validator (#B1305).'
-time: 2026-12-26T23:40:27+01:00

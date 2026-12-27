@@ -1,3 +1,0 @@
-kind: Security
-body: '`lib/merge` reads each list once when it merges two long lists, of plain values or of objects. Every merged result is the same as before. Restart the bundle, and re-bake the bundles that serve the browser library (#B1281, #B1284).'
-time: 2026-12-26T23:40:27+01:00

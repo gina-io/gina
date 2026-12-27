@@ -1,3 +1,0 @@
-kind: Security
-body: 'The test that decides whether a URL names a static file compares the first segment of the URL as text. A folder name that holds a character such as `(`, `+` or `|` is handled like any other folder name: `/c++/app.js` and `/(x)/y.js` are static files, answered 404 when there is no such file; such a URL that also ends with a file extension could reach a route before. Restart the bundle (#B1302).'
-time: 2026-12-26T23:40:27+01:00

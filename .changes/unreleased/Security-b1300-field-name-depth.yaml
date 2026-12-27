@@ -1,3 +1,0 @@
-kind: Security
-body: 'A field name with more than 64 `[` in a request body, a query string or a multipart text field is ignored, and the other fields are kept. The browser validator does the same with the forms it sends. There was no limit before. Restart the bundle, and re-bake the bundles that serve the browser validator (#B1300).'
-time: 2026-12-26T23:40:27+01:00

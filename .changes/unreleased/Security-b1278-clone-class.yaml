@@ -1,3 +1,0 @@
-kind: Security
-body: '`JSON.clone()` copies a plain object that has a field named `constructor`. The clone read the class of an object from that field, took the object for a class instance and returned it as it is, not copied, at any depth. It now reads the class from the prototype. The server form validator builds its fields from such copies, and checks by hand a field of that name like any other. A Date, a RegExp, a Buffer, a class instance and an object without a prototype are still returned as they are. An own key named `__proto__`, which `JSON.parse()` can make, is left out of the copy. The browser copy changes the same way. Restart the bundle, and re-bake the bundles that serve `gina.min.js` (#B1278).'
-time: 2026-12-26T23:40:27+01:00

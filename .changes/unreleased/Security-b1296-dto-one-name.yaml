@@ -1,3 +1,0 @@
-kind: Security
-body: 'A route that declares a DTO (`param.dto`) answers 422 to a JSON body, or to the query of a `DELETE`, that names a declared field with brackets, such as `nick[x]` for a field `nick`, whether the plain name is there or not: such a name was nested into the field after its rules had run, so the action received a value that no rule had seen. In a form body the name is nested first, and the field''s own rule answers. An undeclared nested field still passes. Restart the bundle (#B1296).'
-time: 2026-12-26T23:40:27+01:00

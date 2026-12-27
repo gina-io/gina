@@ -1,3 +1,0 @@
-kind: Security
-body: 'A bracket name in a request (`a[b]=1`) is nested through the own keys of the data only. A segment that names a member every object inherits, such as `count` or `toString`, is an ordinary key: `count[min]=1` gives `{ count: { min: ''1'' } }`, where the field was lost before. A value that is not an object or a list (a number, a boolean) takes no nested field. The same rule holds in the browser validator. Restart the bundle, and re-bake the bundles that serve the browser validator (#B1288).'
-time: 2026-12-26T23:40:27+01:00

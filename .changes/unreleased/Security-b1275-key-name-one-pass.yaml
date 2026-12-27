@@ -1,3 +1,0 @@
-kind: Security
-body: 'The matcher that reads key names, for the fields that `self.redirect()` does not carry and for the values that the Inspector masks, splits a name in one pass: the time it takes grows with the length of the name, no faster. The same names are matched. Server side: restart the bundle (#B1275).'
-time: 2026-12-25T17:32:23+01:00

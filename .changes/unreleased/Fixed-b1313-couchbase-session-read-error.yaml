@@ -1,3 +1,0 @@
-kind: Fixed
-body: 'A database error while the Couchbase session store reads a session no longer makes a signed-in visitor anonymous (#B1313, driver 4.x). Every error of the driver was handed to `express-session` as « no session found », so a timeout or a lost connection gave the visitor a new, empty session, and with it a new cookie as soon as the page wrote in the session: the visitor stayed signed out once the database was back, and nothing was logged. Only a session that is not stored counts as absent now; any other error fails the request, as the Redis, SQLite, MongoDB and ScyllaDB stores already did, and the visitor is still signed in on the next one.'
-time: 2026-12-27T00:05:40.483193+01:00

@@ -1,3 +1,0 @@
-kind: Security
-body: 'The `fs` output cache gives each URL a file of its own, inside the folder of its bundle. The file was named after the request URL as the client sent it, its query included. A URL that cannot be a file name as it is did not always get its own, and a URL too long for a file name was never cached. Such a URL (a `.` or `..` segment, `//`, a back-slash, a `,` or `;` before a `/`, a last segment `index`, or more than 240 bytes) is now stored under a SHA-256 name in the same folder, and is cached like any other. An ordinary URL keeps its file name. This concerns the routes whose `cache.type` is `fs`; `memory`, the default, and `redis` write no file. Server side: restart the bundle (#B1233).'
-time: 2026-12-24T15:21:00+01:00
