@@ -4748,7 +4748,8 @@ function Server(options) {
      * `respondWithFile` (binaries) or `respond` + `end` (text). The per-request
      * `response` is the only response object this path ever touches — the former
      * once-per-instance `'stream'` listener that served later HTTP/2 statics with
-     * the FIRST static request's captured response was removed (#B566). Calls
+     * the FIRST static request's captured response was removed (#B566). A file
+     * that is missing, or whose name cannot be read, is a 404 (#B1318). Calls
      * `next` when the file is not found or falls through to routing.
      *
      * @inner
@@ -4859,6 +4860,10 @@ function Server(options) {
         if ( confineToBase(filename, _staticBase) === null ) {
             return throwError(response, 404, 'Page not found: \n' + pathname, next);
         }
+        // #B1318 — no file has a name that holds a zero byte: the 404 of a missing file
+        if ( filename.indexOf('\0') > -1 ) {
+            return throwError(response, 404, 'Page not found: \n' + pathname, next);
+        }
         let filenameObj = new _(filename, true);
         filenameObj.exists(function onStaticExists(exists) {
         // fs.exists(filename, function onStaticExists(exists) {
@@ -4867,8 +4872,13 @@ function Server(options) {
                 return throwError(response, 404, 'Page not found: \n' + pathname, next);
             }
 
-            stat = fs.statSync(filename);
-            isFilenameDir = stat.isDirectory();
+            // #B1318 — a file whose name cannot be read gets the 404 of a missing file
+            try {
+                stat = fs.statSync(filename);
+                isFilenameDir = stat.isDirectory();
+            } catch (statErr) {
+                return throwError(response, 404, 'Page not found: \n' + pathname, next);
+            }
             if ( isFilenameDir ) {
                 dirname = request.url;
                 filename += 'index.html';
@@ -4925,7 +4935,8 @@ function Server(options) {
 
 
             if (isCacheless) {
-                delete require.cache[require.resolve(filename)];
+                // #B1318 — a file that is gone has nothing to drop: the read below answers 404
+                try { delete require.cache[require.resolve(filename)]; } catch (resolveErr) { /* gone */ }
             }
 
             if (response.headersSent) {
@@ -6794,10 +6805,16 @@ function Server(options) {
                 // was: /(\.([A-Za-z0-9]+){2}|\/)$/
                 var ext = request.url.match(/(\.[A-Za-z0-9]{2,}|\/)$/);
                 var isImage = false;
+                // #B1322 — the type that the table itself lists for this extension; none for a name
+                // it does not list (a member that an object inherits is not an entry)
+                var extMime;
                 if ( typeof(ext) != 'undefined' &&  ext != null) {
                     ext = ext[0];
+                    if ( Object.prototype.hasOwnProperty.call(self.conf[self.appName][self.env].server.coreConfiguration.mime, ext.substring(1)) ) {
+                        extMime = self.conf[self.appName][self.env].server.coreConfiguration.mime[ext.substring(1)];
+                    }
                     // if image with `@` found
-                    if ( /^image/i.test(self.conf[self.appName][self.env].server.coreConfiguration.mime[ext.substring(1)]) ) {
+                    if ( /^image/i.test(extMime) ) {
                         isImage = true
                     }
                 }
@@ -6806,7 +6823,7 @@ function Server(options) {
                     // and must not be an email
                     && !/^(([^<>()[\]\\.,;:\s@\"]+(\.[^<>()[\]\\.,;:\s@\"]+)*)|(\".+\"))@((\[[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\])|(([a-zA-Z\-0-9]+\.)+[a-zA-Z]{2,}))$/.test(request.url)
                     // and must be handled by mime.types
-                    &&  typeof(self.conf[self.appName][self.env].server.coreConfiguration.mime[ext.substring(1)]) != 'undefined'
+                    &&  typeof(extMime) != 'undefined'
                     ||
                     ext != null
                     && isImage
@@ -7109,11 +7126,24 @@ function Server(options) {
                     // filename ("Accusé de réception.pdf") is mojibaked ("AccusÃ© de rÃ©ception.pdf").
                     // The RFC 5987 `filename*` form is self-describing and unaffected; the
                     // field `name` param is ASCII, so this only corrects the plain filename path.
-                    var busboy = Busboy({
-                        headers: request.headers,
-                        defParamCharset: 'utf8',
-                        limits: { fields: maxTextFields, fieldSize: maxTextFieldSize }
-                    });
+                    // #B1338 — a content type that the parser refuses is answered 400, as a body it
+                    // cannot parse is (onBusboyError below). Nothing has read the request yet: the stop
+                    // is the one of the size check above.
+                    var busboy = null;
+                    try {
+                        busboy = Busboy({
+                            headers: request.headers,
+                            defParamCharset: 'utf8',
+                            limits: { fields: maxTextFields, fieldSize: maxTextFieldSize }
+                        });
+                    } catch (busboyInitErr) {
+                        console.error('[ busboy ] [ onContentTypeError ] ' + escapeLogControlChars((busboyInitErr && busboyInitErr.message) ? busboyInitErr.message : busboyInitErr).substring(0, 200));
+                        request.handled = true;
+                        if ( response.shouldKeepAlive === false ) { drainAfterAnswer(request, response, maxSize); }
+                        var refused = throwError(response, 400, 'Malformed multipart/form-data content type', next);
+                        closeStreamAfterAnswer(request);
+                        return refused;
+                    }
 
                     // #B92-adjacent (2026-07-12) — capture multipart TEXT fields into the
                     // request body. The framework historically attached NO 'field' listener,
@@ -10214,15 +10244,18 @@ function Server(options) {
                     hasCustomErrorFile = false;
                 }
 
+                // #B1322 — the type that the table itself lists for this extension: for a name it does
+                // not list there is none, as before (a member that an object inherits is not an entry)
+                var _extMime = ( Object.prototype.hasOwnProperty.call(bundleConf.server.coreConfiguration.mime, ext) ) ? bundleConf.server.coreConfiguration.mime[ext] : undefined;
                 if ( /http\/2/.test(protocol) && stream ) {
                     header = {
                         ':status'       : code,
-                        'content-type'  : bundleConf.server.coreConfiguration.mime[ext]+'; charset='+ bundleConf.encoding
+                        'content-type'  : _extMime+'; charset='+ bundleConf.encoding
                     };
                 } else {
                     // flushed by the writeHead AFTER completeHeaders below — same
                     // ordering constraint as the sibling XHR/JSON branch above
-                    _h1ContentType = bundleConf.server.coreConfiguration.mime[ext]+'; charset='+ bundleConf.encoding;
+                    _h1ContentType = _extMime+'; charset='+ bundleConf.encoding;
                 }
 
                 header = completeHeaders(header, _req, res);

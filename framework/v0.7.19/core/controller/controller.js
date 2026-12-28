@@ -11051,7 +11051,9 @@ if ( /^local$/i.test(process.env.NODE_SCOPE) ) {
                         msgString += '<pre class="'+ eCode +' stack">'+ _escapeHtml(stack) +'</pre>';
                     }
                 }
-                res.writeHead(code, { 'content-type': bundleConf.server.coreConfiguration.mime[ext]+'; charset='+ bundleConf.encoding } );
+                // #B1322 — the type that the table itself lists for this extension, if any (as in core/server.js)
+                var _extMime = ( Object.prototype.hasOwnProperty.call(bundleConf.server.coreConfiguration.mime, ext) ) ? bundleConf.server.coreConfiguration.mime[ext] : undefined;
+                res.writeHead(code, { 'content-type': _extMime+'; charset='+ bundleConf.encoding } );
                 // if ( isHtmlContent && hasCustomErrorFile ) {
                 //     res.end(msgString);
                 // } else {

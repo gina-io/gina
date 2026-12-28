@@ -69,52 +69,19 @@ open http://localhost:3100
 
 > **npm 12+** blocks install scripts by default, and gina's post-install bootstraps `~/.gina` and the framework dependencies. Install with `npm install -g gina@latest --allow-scripts=gina`, or allow it once for all global installs with `npm config set allow-scripts=gina --location=user`. (Not needed on npm ≤ 11.)
 
-## What's in 0.7.18
+## What's in 0.7.19
 
-> **Restart your bundles, and rebuild them.** The restart alone brings the
-> server half of every change. `gina.min.js` changed too: rebuild each bundle
-> that serves it (`gina bundle:build`), then restart it, so that a form nests
-> its fields in the browser as the server does. If your build copies
-> `gina.min.js` into your own static files, rebuild that copy before the
-> restart.
+> **Restart your bundles.** That is the whole upgrade from 0.7.18: the changes
+> are in the server, and `gina.min.js` is the same file, so nothing has to be
+> rebuilt. Coming from an older version, follow the
+> [migration notes](https://gina.io/docs/migration) of each version in between:
+> 0.7.18 asks for a rebuild too.
 
-> **Read before upgrading — what to check.** If a form writes a number
-> of its own in the brackets of a field name, a record id for example
-> (`units[1042][name]`), that level can now arrive as an object keyed by those
-> numbers instead of a list. If you set
-> `GINA_CACHE_NAMESPACE` to a value that does not change with the release and
-> a route uses the `fs` output cache, run `gina cache:clear @<project>` once.
-> If the folder of a project, or a folder above it, holds a `,` or a `;`,
-> compare its path in `gina project:list --more` with the real one before you
-> run any `project:` command on it. A field ruled `isString`, or declared
-> `dto.string()`, is refused when a form sends it as a list or as nested
-> fields. Page code that looks for a negative `gina.session.timeout` must
-> test `0` instead. With the Couchbase session store, a visitor who has a
-> session gets a `500` while the database cannot be read, where the page used
-> to be served as to an anonymous visitor. A route whose first folder holds a character such as
-> `(`, `+` or `|`, and whose URL ends with a file extension, is now answered
-> as a static file. The
-> [migration notes](https://gina.io/docs/migration) have the details.
+**A small release.** Full detail in [CHANGELOG.md](./CHANGELOG.md).
 
-**A security release.** Upgrade every bundle: six of the fifteen security
-fixes (#B1276, #B1288, #B1300, #B1302, #B1281, #B1304) concern all of them. Full detail in [CHANGELOG.md](./CHANGELOG.md).
-
-- **Security — a very high list index in a field name no longer builds a list of that length (#B1276).** A request body, a query string or a form may open at most 1,000 empty list slots in all. Past that, an index is a key and its level is an object: `a[9999999]=1` gives `{ a: { 9999999: '1' } }`. A list sent in ascending order from 0 is unchanged, whatever its length.
-- **Security — the server form validator follows a field's path through the data's own fields (#B1285).** It writes the outcome of each rule back along that path. A key named `__proto__`, or a bracket name with a segment of that name, is not a field. This covers `gina.plugins.Validator(rules, data, formId)` and the routes that declare a DTO (`param.dto`).
-- **Security — `JSON.clone()` copies an object that has a field named `constructor` (#B1278).** Such an object was returned as it is, not copied. The class of an object is now read from its prototype, in the server copy and in the browser copy. The server form validator builds its fields from such copies.
-- **Security — a nested field name names a key of the data (#B1288).** A bracket name (`a[b]=1`) is nested through the own keys of the data only. A segment such as `count` or `toString`, which every object inherits, is an ordinary key: `count[min]=1` gives `{ count: { min: '1' } }`.
-- **Security — a field name holds at most 64 `[` (#B1300).** A name with more is ignored, and the other fields are kept, in a body, a query string, a multipart text field and the forms that the browser validator sends.
-- **Security — a static URL is recognised by the text of its first folder (#B1302).** A folder name that holds a character such as `(`, `+` or `|` is handled like any other: `/(x)/y.js` is a static file, answered 404 when there is none.
-- **Security — a long list, a long value and a long header are read once (#B1281, #B1304, #B1305).** In `lib/merge`; in the expressions that read the ending of a URL, the `Origin` and the `Range`; in the `trim`, `is` and `isJsonWebToken` rules; in the filters of a collection. Every result is the same as before.
-- **Security — a rule reaches a nested field at most 64 levels deep (#B1307).** On the server, a rule on a deeper field, or on one under a dotted name of more than 1,024 characters, has no effect, and the action still receives the whole body.
-- **Security — `isString` refuses an object or a list (#B1294).** So does a `dto.string()` field. Both answered valid for them. A number or a boolean still passes `isString`.
-- **Security — a DTO field is sent under its own name only (#B1296).** On a route with a DTO (`param.dto`), a declared field sent with brackets (`nick[x]` for `nick`) gets a `422`: it was nested into the field after its rules had run.
-- **Security — the server form validator writes into a list only at a slot it holds (#B1291).** Never its `length`, never a slot past its end.
-- **Security — the `fs` output cache gives each URL a file of its own (#B1233).** The file was named after the request URL as the client sent it. A URL that cannot be a file name as it is, for example with a `..` segment, is now stored under a SHA-256 name inside the folder of its bundle, and a URL too long for a file name is cached like any other. `memory`, the default, and `redis` write no file.
-- **Security — the names of the data a redirect carries are read in one pass (#B1275).** `self.redirect()` compares each field name with a list, to leave credentials out. The time that took grew faster than the length of the name. The same names are matched.
-- **Fixed — `gina.session.timeout` counts from the page's own load (#B1297).** In the browser it compared the server's clock with the visitor's, so it could be negative, and it was `null` for a session without a `lastModified`. It is now what the session has left when the page is rendered, counted down from there.
-- **Fixed — a database error no longer signs a visitor out of a Couchbase session (#B1313).** With driver 4.x, a timeout or a lost connection while the session was read counted as « no session », and the visitor got a new, empty one. The request now answers `500`, as with the other session stores, and the visitor is still signed in on the next one.
-- **Fixed — a folder whose name holds a `,` or a `;` is used as it is (#B1234).** Gina's path helper cut a path at those characters, so `mkdirSync()` made `a/b` for `a,b`, and `gina project:add --path=/srv/a,b/` registered `/srv/a/b`, the folder that `gina project:remove --force` then deleted.
+- **Security: a static file whose name cannot be read is answered 404, like a file that is missing (#B1318).** Every file that was served is served as before.
+- **Security: a `multipart/form-data` request whose content type cannot be read is answered 400, with both engines (#B1338).** Uploads that were accepted are accepted as before.
+- **Security: an extension that `core/mime.types` does not list is never taken for a file type (#B1322).** Such a URL goes to the router.
 
 ## Documentation
 
