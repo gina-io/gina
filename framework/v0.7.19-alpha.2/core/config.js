@@ -272,6 +272,13 @@ function Config(opt, contextResetNeeded) {
                     if ( typeof(encoding['_comment']) != 'undefined' )
                         delete encoding['_comment'];
 
+                    // #B1322 — the three tables are read by a name (a file extension, a status code, a
+                    // coding): each holds its own entries and nothing else, so a name it does not list
+                    // is not found
+                    statusCodes = Object.assign(Object.create(null), statusCodes);
+                    mime        = Object.assign(Object.create(null), mime);
+                    encoding    = Object.assign(Object.create(null), encoding);
+
                     self.envConf.core = {
                         statusCodes : statusCodes,
                         mime        : mime,
@@ -473,7 +480,8 @@ function Config(opt, contextResetNeeded) {
      * @memberof module:gina/core/config
      * @param {string} bundle - Bundle name
      * @param {string} env - Environment name
-     * @returns {object} Core server configuration object
+     * @returns {object} Core server configuration object. Its `statusCodes`, `mime` and
+     *                   `encoding` tables have no prototype: only their own entries are found (#B1322)
      */
     this.getServerCoreConf = function(bundle, env) {
         try {

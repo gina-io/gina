@@ -6805,10 +6805,16 @@ function Server(options) {
                 // was: /(\.([A-Za-z0-9]+){2}|\/)$/
                 var ext = request.url.match(/(\.[A-Za-z0-9]{2,}|\/)$/);
                 var isImage = false;
+                // #B1322 — the type that the table itself lists for this extension; none for a name
+                // it does not list (a member that an object inherits is not an entry)
+                var extMime;
                 if ( typeof(ext) != 'undefined' &&  ext != null) {
                     ext = ext[0];
+                    if ( Object.prototype.hasOwnProperty.call(self.conf[self.appName][self.env].server.coreConfiguration.mime, ext.substring(1)) ) {
+                        extMime = self.conf[self.appName][self.env].server.coreConfiguration.mime[ext.substring(1)];
+                    }
                     // if image with `@` found
-                    if ( /^image/i.test(self.conf[self.appName][self.env].server.coreConfiguration.mime[ext.substring(1)]) ) {
+                    if ( /^image/i.test(extMime) ) {
                         isImage = true
                     }
                 }
@@ -6817,7 +6823,7 @@ function Server(options) {
                     // and must not be an email
                     && !/^(([^<>()[\]\\.,;:\s@\"]+(\.[^<>()[\]\\.,;:\s@\"]+)*)|(\".+\"))@((\[[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\])|(([a-zA-Z\-0-9]+\.)+[a-zA-Z]{2,}))$/.test(request.url)
                     // and must be handled by mime.types
-                    &&  typeof(self.conf[self.appName][self.env].server.coreConfiguration.mime[ext.substring(1)]) != 'undefined'
+                    &&  typeof(extMime) != 'undefined'
                     ||
                     ext != null
                     && isImage
@@ -10238,15 +10244,18 @@ function Server(options) {
                     hasCustomErrorFile = false;
                 }
 
+                // #B1322 — the type that the table itself lists for this extension: for a name it does
+                // not list there is none, as before (a member that an object inherits is not an entry)
+                var _extMime = ( Object.prototype.hasOwnProperty.call(bundleConf.server.coreConfiguration.mime, ext) ) ? bundleConf.server.coreConfiguration.mime[ext] : undefined;
                 if ( /http\/2/.test(protocol) && stream ) {
                     header = {
                         ':status'       : code,
-                        'content-type'  : bundleConf.server.coreConfiguration.mime[ext]+'; charset='+ bundleConf.encoding
+                        'content-type'  : _extMime+'; charset='+ bundleConf.encoding
                     };
                 } else {
                     // flushed by the writeHead AFTER completeHeaders below — same
                     // ordering constraint as the sibling XHR/JSON branch above
-                    _h1ContentType = bundleConf.server.coreConfiguration.mime[ext]+'; charset='+ bundleConf.encoding;
+                    _h1ContentType = _extMime+'; charset='+ bundleConf.encoding;
                 }
 
                 header = completeHeaders(header, _req, res);
