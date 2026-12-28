@@ -7120,11 +7120,24 @@ function Server(options) {
                     // filename ("Accusé de réception.pdf") is mojibaked ("AccusÃ© de rÃ©ception.pdf").
                     // The RFC 5987 `filename*` form is self-describing and unaffected; the
                     // field `name` param is ASCII, so this only corrects the plain filename path.
-                    var busboy = Busboy({
-                        headers: request.headers,
-                        defParamCharset: 'utf8',
-                        limits: { fields: maxTextFields, fieldSize: maxTextFieldSize }
-                    });
+                    // #B1338 — a content type that the parser refuses is answered 400, as a body it
+                    // cannot parse is (onBusboyError below). Nothing has read the request yet: the stop
+                    // is the one of the size check above.
+                    var busboy = null;
+                    try {
+                        busboy = Busboy({
+                            headers: request.headers,
+                            defParamCharset: 'utf8',
+                            limits: { fields: maxTextFields, fieldSize: maxTextFieldSize }
+                        });
+                    } catch (busboyInitErr) {
+                        console.error('[ busboy ] [ onContentTypeError ] ' + escapeLogControlChars((busboyInitErr && busboyInitErr.message) ? busboyInitErr.message : busboyInitErr).substring(0, 200));
+                        request.handled = true;
+                        if ( response.shouldKeepAlive === false ) { drainAfterAnswer(request, response, maxSize); }
+                        var refused = throwError(response, 400, 'Malformed multipart/form-data content type', next);
+                        closeStreamAfterAnswer(request);
+                        return refused;
+                    }
 
                     // #B92-adjacent (2026-07-12) — capture multipart TEXT fields into the
                     // request body. The framework historically attached NO 'field' listener,

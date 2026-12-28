@@ -59,10 +59,10 @@ describe('01 - #B1208 source pins (comment-stripped)', function () {
         return active.slice(a, b);
     }
 
-    it('01.1  the helper is declared once, at the scope of its module, and seven places of core/server.js call it (#B1209: the two control bodies)', function () {
+    it('01.1  the helper is declared once, at the scope of its module, and eight places of core/server.js call it (#B1209: the two control bodies)', function () {
         var helper = stripComments(fs.readFileSync(HELPER_SRC, 'utf8'));
         assert.equal(countOf(helper, LF + DECL), 1);
-        assert.equal(countOf(active, 'drainAfterAnswer('), 7);
+        assert.equal(countOf(active, 'drainAfterAnswer('), 8);
         assert.match(helper, /\nvar DRAIN_AFTER_ANSWER_MS\s*= 2000;/);
         assert.match(helper, /\nvar DRAIN_ANSWER_WAIT_MS\s*= 30000;/);
         assert.match(helper, /\nvar DRAIN_AFTER_ANSWER_BYTES\s*= 8 \* 1024 \* 1024;/);

@@ -51,9 +51,9 @@ describe('01 - #B1071 source pins (comment-stripped)', function () {
         assert.ok(active.indexOf(decl) < active.indexOf(LF + 'var parseByteSize = function(value) {'));
     });
 
-    it('01.2  four stops call it, each after its answer, and so does the multipart refusals\' stop (#B1086): five calls', function () {
+    it('01.2  five stops call it, each after its answer, and so does the multipart refusals\' stop (#B1086): six calls', function () {
         // #B1086 — the fifth call is stopRefusedMultipart()'s (test/core/multipart-refusal-stop-b1086.test.js pins it)
-        assert.equal(countOf(active, 'closeStreamAfterAnswer(request);'), 5);
+        assert.equal(countOf(active, 'closeStreamAfterAnswer(request);'), 6);
 
         // the 431 sent before the body is read: answer, close, then return what the answer returned
         assert.match(active, /var answered = throwError\(response, 431, 'Attachment exceeded maximum file size \[ '\+ opt\.maxFieldsSize \+' \]'\);\s*closeStreamAfterAnswer\(request\);\s*return answered;/);
