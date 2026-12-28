@@ -1,3 +1,0 @@
-kind: Security
-body: 'An extension that `core/mime.types` does not list is never taken for a file type: such a URL goes to the router. The status-code and content-coding tables are read the same way. Every file that was served is served as before. Server side: restart the bundle (#B1322).'
-time: 2026-12-28T10:02:00+01:00
