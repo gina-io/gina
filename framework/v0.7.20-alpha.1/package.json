@@ -1,6 +1,6 @@
 {
   "name": "gina-framework",
-  "version": "0.7.19",
+  "version": "0.7.20-alpha.1",
   "dependencies": {
     "@rhinostone/busboy": "^1.6.1",
     "@rhinostone/swig": "^2.12.1",
