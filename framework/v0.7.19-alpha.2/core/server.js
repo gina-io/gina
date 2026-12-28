@@ -4748,7 +4748,8 @@ function Server(options) {
      * `respondWithFile` (binaries) or `respond` + `end` (text). The per-request
      * `response` is the only response object this path ever touches — the former
      * once-per-instance `'stream'` listener that served later HTTP/2 statics with
-     * the FIRST static request's captured response was removed (#B566). Calls
+     * the FIRST static request's captured response was removed (#B566). A file
+     * that is missing, or whose name cannot be read, is a 404 (#B1318). Calls
      * `next` when the file is not found or falls through to routing.
      *
      * @inner
@@ -4859,6 +4860,10 @@ function Server(options) {
         if ( confineToBase(filename, _staticBase) === null ) {
             return throwError(response, 404, 'Page not found: \n' + pathname, next);
         }
+        // #B1318 — no file has a name that holds a zero byte: the 404 of a missing file
+        if ( filename.indexOf('\0') > -1 ) {
+            return throwError(response, 404, 'Page not found: \n' + pathname, next);
+        }
         let filenameObj = new _(filename, true);
         filenameObj.exists(function onStaticExists(exists) {
         // fs.exists(filename, function onStaticExists(exists) {
@@ -4867,8 +4872,13 @@ function Server(options) {
                 return throwError(response, 404, 'Page not found: \n' + pathname, next);
             }
 
-            stat = fs.statSync(filename);
-            isFilenameDir = stat.isDirectory();
+            // #B1318 — a file whose name cannot be read gets the 404 of a missing file
+            try {
+                stat = fs.statSync(filename);
+                isFilenameDir = stat.isDirectory();
+            } catch (statErr) {
+                return throwError(response, 404, 'Page not found: \n' + pathname, next);
+            }
             if ( isFilenameDir ) {
                 dirname = request.url;
                 filename += 'index.html';
@@ -4925,7 +4935,8 @@ function Server(options) {
 
 
             if (isCacheless) {
-                delete require.cache[require.resolve(filename)];
+                // #B1318 — a file that is gone has nothing to drop: the read below answers 404
+                try { delete require.cache[require.resolve(filename)]; } catch (resolveErr) { /* gone */ }
             }
 
             if (response.headersSent) {
